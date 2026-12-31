@@ -3,6 +3,7 @@
 //! MIDI parsing and tick/time math are byte-exact ports of the original
 //! HandyKaraoke C++ classes, gated by golden files in `../../oracle/`.
 
+pub mod ncn;
 pub mod parser;
 pub mod time;
 pub mod types;
