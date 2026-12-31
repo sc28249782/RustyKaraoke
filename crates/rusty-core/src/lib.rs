@@ -1,1 +1,10 @@
-// placeholder — M1 fills rusty-core
+//! rusty-core — oracle-verified karaoke core.
+//!
+//! MIDI parsing and tick/time math are byte-exact ports of the original
+//! HandyKaraoke C++ classes, gated by golden files in `../../oracle/`.
+
+pub mod parser;
+pub mod types;
+
+pub use parser::{first_bpm, read_midi, MidiFile};
+pub use types::{DivisionType, EventType, MetaType, MidiError, MidiEvent};

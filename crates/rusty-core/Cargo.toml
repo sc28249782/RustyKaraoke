@@ -4,3 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Oracle-verified karaoke core: MIDI parsing, lyric timing, song database"
+
+[dev-dependencies]
+base64 = "0.22"
+serde_json = "1"

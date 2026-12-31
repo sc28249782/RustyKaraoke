@@ -117,7 +117,7 @@ def main():
         meta(0x03, b"Words"),
         meta(0x01, b"@T Kar Fixture", delta=96),             # skipped (@ prefix)
         meta(0x01, b"@I Some info", delta=0),                # skipped (@ prefix)
-        meta(0x01, TIS[:8], delta=96),                       # TIS-620 syllables
+        meta(0x01, TIS[:8] + bytes([0x85]), delta=96),       # TIS-620 syllables + codec-gap byte (0x80-0xA0)
         meta(0x01, b"/", delta=192),                         # line marker
         meta(0x01, b"OK", delta=96),
         meta(0x01, b"\\", delta=0),                          # line marker
