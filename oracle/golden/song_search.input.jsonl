@@ -1,4 +1,4 @@
-{"op":"newSession","id":"s3","db":"/home/somchaip/workspace/rusty-karaoke/oracle/tmp93awsczm/s3.db3"}
+{"op":"newSession","id":"s3","db":"/home/somchaip/workspace/rusty-karaoke/oracle/tmpa3_q64mk/s3.db3"}
 {"op":"insertNCN","session":"s3","ncnPath":"fixtures/ncn","songId":"12345","mid":"fixtures/ncn/Song/12345.mid"}
 {"op":"insertKAR","session":"s3","karPath":"fixtures/kar","songId":"-------","karFilePath":"fixtures/kar/song name.v2.kar","fileName":"song name.v2.kar"}
 {"op":"search","session":"s3","type":0,"text":"\u0e40\u0e1e\u0e25\u0e07"}

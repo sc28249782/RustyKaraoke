@@ -4,6 +4,8 @@
 {"op":"readLyrics","file":"fixtures/ncn/Lyrics/12345.LYR"}
 {"op":"readLyrics","file":"fixtures/ncn/Lyrics/short.lyr"}
 {"op":"readLyrics","file":"fixtures/ncn/Lyrics/crlf.lyr"}
+{"op":"readLyrics","file":"fixtures/ncn/Lyrics/mixed.lyr"}
+{"op":"readLyrics","file":"fixtures/ncn/Lyrics/mixed2.lyr"}
 {"op":"getCurFilePath","mid":"fixtures/ncn/Song/12345.mid"}
 {"op":"getCurFilePath","mid":"fixtures/ncn/Song/alt.mid"}
 {"op":"getCurFilePath","mid":"fixtures/ncn/Song/alt2.mid"}

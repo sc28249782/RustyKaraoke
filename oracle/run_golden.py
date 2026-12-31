@@ -14,9 +14,17 @@ import os
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def ensure_built(target, source):
+    """Build when missing OR older than its source (never run a stale binary)."""
+    src = os.path.join(HERE, source)
+    if not os.access(target, os.X_OK) or os.path.getmtime(target) < os.path.getmtime(src):
+        subprocess.run(["make", "-s", os.path.basename(target)], cwd=HERE, check=True)
+
+
 HARNESS = os.path.join(HERE, "midi_harness")
-if not os.access(HARNESS, os.X_OK):
-    subprocess.run(["make", "-s", "midi_harness"], cwd=HERE, check=True)
+ensure_built(HARNESS, "midi_harness.cpp")
 FIXDIR = os.path.join(HERE, "fixtures")
 OUT = os.path.join(HERE, "golden")
 
@@ -59,8 +67,7 @@ def ops_for(fixture, valid):
 
 
 SONG_HARNESS = os.path.join(HERE, "song_harness")
-if not os.access(SONG_HARNESS, os.X_OK):
-    subprocess.run(["make", "-s", "song_harness"], cwd=HERE, check=True)
+ensure_built(SONG_HARNESS, "song_harness.cpp")
 
 
 def run_scenario(harness, ops, name):
@@ -96,6 +103,8 @@ def song_scenarios():
             {"op": "readLyrics", "file": N + "/Lyrics/12345.LYR"},
             {"op": "readLyrics", "file": N + "/Lyrics/short.lyr"},
             {"op": "readLyrics", "file": N + "/Lyrics/crlf.lyr"},
+            {"op": "readLyrics", "file": N + "/Lyrics/mixed.lyr"},
+            {"op": "readLyrics", "file": N + "/Lyrics/mixed2.lyr"},
             {"op": "getCurFilePath", "mid": N + "/Song/12345.mid"},
             {"op": "getCurFilePath", "mid": N + "/Song/alt.mid"},
             {"op": "getCurFilePath", "mid": N + "/Song/alt2.mid"},
@@ -115,6 +124,8 @@ def song_scenarios():
             {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "12345",
              "mid": N + "/Song/12345.mid"},
             {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "bad",
+             "mid": N + "/Song/bad.mid"},
+            {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "bad2",
              "mid": N + "/Song/bad.mid"},
             {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "alt2",
              "mid": N + "/Song/alt2.mid"},

@@ -15,7 +15,7 @@ fn main() {
     let dest = match args.get(2) {
         Some(d) => PathBuf::from(d),
         None => {
-            let cfg = rusty_core::config::Config::load(Path::new("rusty-karaoke.toml"))
+            let cfg = rusty_core::config::Config::load(Path::new("rusty-karaoke.json"))
                 .unwrap_or_else(|_| rusty_core::config::Config::defaults());
             cfg.database_path.clone()
         }

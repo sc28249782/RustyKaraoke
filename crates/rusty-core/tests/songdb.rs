@@ -100,6 +100,43 @@ fn songdb_ops_match_oracle() {
 }
 
 #[test]
+fn open_creates_parent_dirs_and_never_panics() {
+    let dir = std::env::temp_dir().join("rk_open_test/sub/deeper");
+    let _ = std::fs::remove_dir_all(&dir);
+    let db_path = dir.join("Data.db3");
+    let db = SongDb::open(&db_path).expect("creates parents like the original mkpath");
+    db.insert_ncn(
+        &oracle_dir(),
+        Path::new("fixtures/ncn"),
+        "12345",
+        Path::new("fixtures/ncn/Song/12345.mid"),
+    );
+    assert_eq!(db.rows().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_returns_err_when_parent_is_a_file() {
+    let dir = std::env::temp_dir().join("rk_open_bad");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("afile"), b"x").unwrap();
+    // path whose parent is a FILE -> cannot create -> Err, not panic
+    assert!(SongDb::open(&dir.join("afile").join("db.db3")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rows_with_wrong_column_types_use_qt_defaults() {
+    let db = SongDb::open_in_memory();
+    db.conn_exec("INSERT INTO songs VALUES (NULL, 'n', 'a', 'k', 'abc', 'NCN', 'l', 'p')");
+    let rows = db.rows();
+    assert_eq!(rows.len(), 1, "row must not be silently dropped");
+    assert_eq!(rows[0].id, "", "NULL id -> '' like QSqlQuery::toString()");
+    assert_eq!(rows[0].tempo, 0, "TEXT tempo -> 0 like QSqlQuery::toInt()");
+}
+
+#[test]
 fn rebuild_ncn_over_fixtures() {
     let db = SongDb::open_in_memory();
     let (processed, errors) =

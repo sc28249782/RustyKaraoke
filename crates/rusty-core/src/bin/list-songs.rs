@@ -8,13 +8,19 @@ use std::path::Path;
 
 fn main() {
     let db_path = std::env::args().nth(1).unwrap_or_else(|| {
-        rusty_core::config::Config::load(Path::new("rusty-karaoke.toml"))
+        rusty_core::config::Config::load(Path::new("rusty-karaoke.json"))
             .unwrap_or_else(|_| rusty_core::config::Config::defaults())
             .database_path
             .to_string_lossy()
             .into_owned()
     });
-    let db = SongDb::open(std::path::Path::new(&db_path));
+    let db = match SongDb::open(std::path::Path::new(&db_path)) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("cannot open {}: {e}", db_path);
+            std::process::exit(1);
+        }
+    };
     for r in db.rows() {
         let line = serde_json::json!({
             "id": r.id,

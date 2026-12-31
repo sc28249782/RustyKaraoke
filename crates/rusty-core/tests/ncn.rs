@@ -57,5 +57,24 @@ fn ncn_ops_match_oracle() {
             "fixture {fixture} op {kind} mismatch"
         );
     });
-    assert!(checked >= 17, "expected 17 song_cur_lyr cases, got {checked}");
+    assert!(checked >= 18, "expected 18 song_cur_lyr cases, got {checked}");
+}
+
+#[test]
+fn qt_read_lines_matches_qtextstream() {
+    // lone \r is content; \r\n strips the \r; unterminated tail is a line.
+    assert_eq!(
+        ncn::qt_read_lines("AAA\rBBB\rCCC\nDDD\nEEE"),
+        vec!["AAA\rBBB\rCCC", "DDD", "EEE"]
+    );
+    assert_eq!(
+        ncn::qt_read_lines("a\r\nb\n"),
+        vec!["a", "b", ""]
+    );
+}
+
+#[test]
+fn as_qpath_normalizes_backslashes() {
+    assert_eq!(ncn::as_qpath("a\\Song\\1.mid"), "a/Song/1.mid");
+    assert_eq!(ncn::as_qpath("already/fine"), "already/fine");
 }

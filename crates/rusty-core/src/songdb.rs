@@ -96,16 +96,19 @@ pub struct SongDb {
     current_index: i64,
 }
 
+/// QSqlQuery semantics: a NULL/wrong-typed column becomes ""/0 — never drops
+/// the row (the original's toString()/toInt() can't fail).
 fn read_song_row(r: &rusqlite::Row) -> rusqlite::Result<SongRow> {
+    let text = |i: usize| -> String { r.get::<_, Option<String>>(i).ok().flatten().unwrap_or_default() };
     Ok(SongRow {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        artist: r.get(2)?,
-        keyname: r.get(3)?,
-        tempo: r.get(4)?,
-        songtype: r.get(5)?,
-        lyrics: r.get(6)?,
-        path: r.get(7)?,
+        id: text(0),
+        name: text(1),
+        artist: text(2),
+        keyname: text(3),
+        tempo: r.get::<_, Option<i32>>(4).ok().flatten().unwrap_or(0),
+        songtype: text(5),
+        lyrics: text(6),
+        path: text(7),
     })
 }
 
@@ -213,19 +216,32 @@ impl SongDb {
         }
     }
 
-    /// Original constructor: schema is created only when the file is absent.
-    pub fn open(path: &Path) -> SongDb {
+    /// Original constructor: schema is created only when the file is absent;
+    /// the original also `mkpath`s the database directory first. Never panics:
+    /// returns Err when the file cannot be opened (e.g. parent is a file).
+    pub fn open(path: &Path) -> Result<SongDb, String> {
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("mkpath {}: {e}", parent.display()))?;
+            }
+        }
         let fresh = !path.exists();
-        let conn = Connection::open(path).expect("open sqlite");
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
         if fresh {
             Self::create_schema(&conn);
         }
-        SongDb {
+        Ok(SongDb {
             conn,
             search_type: SearchType::ByAll,
             search_text: String::new(),
             current_index: -1,
-        }
+        })
+    }
+
+    /// Test helper: raw SQL against the songs db (single-statement).
+    pub fn conn_exec(&self, sql: &str) {
+        let _ = self.conn.execute(sql, []);
     }
 
     /// Dump all rows (harness `SELECT *` order = rowid order).
@@ -246,7 +262,7 @@ impl SongDb {
 
     /// SongDatabase::insertNCN — gate order and text assembly pinned by golden.
     pub fn insert_ncn(&self, base: &Path, ncn_root: &Path, song_id: &str, mid: &Path) -> bool {
-        let mid_str = mid.to_string_lossy().into_owned();
+        let mid_str = ncn::as_qpath(mid);
         if ncn::get_cur_file_path(mid, base).is_none() {
             return false;
         }
@@ -264,7 +280,9 @@ impl SongDb {
             Ok(b) => b,
             Err(_) => return false,
         };
-        let lines: Vec<String> = split_qregexp_lines(&decode_tis620(&lyr_bytes));
+        // QTextStream::readLine semantics (NOT the QRegExp split used for KAR
+        // lyrics): \n-only terminators, \r before \n stripped, lone \r kept.
+        let lines: Vec<String> = ncn::qt_read_lines(&decode_tis620(&lyr_bytes));
         // readLine() at EOF returns "" — missing lines become empty.
         let name = read_line_at(&lines, 0);
         let artist = read_line_at(&lines, 1);
@@ -278,7 +296,7 @@ impl SongDb {
             read_line_at(&lines, 7)
         );
 
-        let ncn_root_str = ncn_root.to_string_lossy().into_owned();
+        let ncn_root_str = ncn::as_qpath(ncn_root);
         let path = mid_str.replace(&ncn_root_str, "");
 
         let _ = self.conn.execute(
@@ -297,7 +315,7 @@ impl SongDb {
         kar: &Path,
         file_name: &str,
     ) -> bool {
-        let kar_str = kar.to_string_lossy().into_owned();
+        let kar_str = ncn::as_qpath(kar);
         let mf = match read_midi(&base.join(&kar_str), false) {
             Ok(m) => m,
             Err(_) => return false,
@@ -326,7 +344,7 @@ impl SongDb {
             lyr += &pieces[3];
         }
 
-        let kar_root_str = kar_root.to_string_lossy().into_owned();
+        let kar_root_str = ncn::as_qpath(kar_root);
         let path = kar_str.replace(&kar_root_str, "");
 
         let _ = self.conn.execute(
@@ -485,7 +503,8 @@ impl SongDb {
     }
 }
 
-/// QDirIterator-style recursive walk with exact-case extension filters.
+/// QDirIterator-style recursive walk with exact-case name filters
+/// ("*.mid" matches the FILE NAME suffix, so a bare ".mid" file counts too).
 fn collect_files(dir: &Path, exts: &[&str]) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -498,8 +517,9 @@ fn collect_files(dir: &Path, exts: &[&str]) -> Vec<std::path::PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if let Some(ext) = p.extension().and_then(|x| x.to_str()) {
-                if exts.contains(&ext) {
+            } else {
+                let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                if exts.iter().any(|x| name.ends_with(&format!(".{x}"))) {
                     out.push(p);
                 }
             }
@@ -508,12 +528,12 @@ fn collect_files(dir: &Path, exts: &[&str]) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// Path of `p` relative to `base` as a string, WITHOUT a leading slash (the
-/// leading "/" in stored paths comes only from insertNCN/KAR's
-/// `path.replace(ncnPath, "")` semantics).
+/// Path of `p` relative to `base` as a Qt-form string (forward slashes),
+/// WITHOUT a leading slash (the leading "/" in stored paths comes only from
+/// insertNCN/KAR's `path.replace(ncnPath, "")` semantics).
 fn relative_to(base: &Path, p: &Path) -> String {
     match p.strip_prefix(base) {
-        Ok(rel) => rel.to_string_lossy().into_owned(),
-        Err(_) => p.to_string_lossy().into_owned(),
+        Ok(rel) => ncn::as_qpath(rel),
+        Err(_) => ncn::as_qpath(p),
     }
 }

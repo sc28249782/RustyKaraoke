@@ -6,6 +6,35 @@ use std::path::{Path, PathBuf};
 
 use crate::parser::decode_tis620;
 
+/// Qt path form: the original saw QString paths with forward slashes on every
+/// platform. Normalize backslashes to '/' at the port boundary so Windows
+/// PathBuf forms behave identically to the pinned oracle.
+pub fn as_qpath(p: impl AsRef<std::ffi::OsStr>) -> String {
+    p.as_ref().to_string_lossy().replace('\\', "/")
+}
+
+/// QTextStream::readLine semantics: a line ends at '\n' only; a '\r'
+/// immediately before the '\n' is stripped from the line content; a lone '\r'
+/// is an ordinary character inside the line (pinned by the mixed2.lyr golden:
+/// "AAA\rBBB\rCCC" is ONE line). The last unterminated line is returned too,
+/// matching readLine's EOF behavior.
+pub fn qt_read_lines(s: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c == '\n' {
+            if cur.ends_with('\r') {
+                cur.pop();
+            }
+            lines.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    lines.push(cur);
+    lines
+}
+
 /// Utils::readCurFile: little-endian u16 pairs; tick = (b1 + b2<<8) * resolution / 24
 /// (integer truncation). An odd trailing byte still yields an entry with b2 = 0
 /// (the original initializes both locals per loop iteration).
@@ -59,7 +88,7 @@ fn swap_ext(s: &str, ext: &str) -> String {
 }
 
 fn find_existing_variants(base: &Path, mid: &Path, subdir: &str, exts: [&str; 3]) -> Option<PathBuf> {
-    let as_str = mid.to_string_lossy().into_owned();
+    let as_str = as_qpath(mid);
     // QString::replace replaces ALL occurrences.
     let redirected = as_str.replace("/Song/", subdir);
     for ext in exts {

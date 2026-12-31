@@ -228,7 +228,11 @@ def make_ncn_and_kar():
     wf("Cursor/alt2.Cur", b"")
 
     # bad: truncated midi -> firstBpm 0 -> insertNCN false
+    # (bad.CUR/bad.LYR exist so the failure lands on the bpm gate specifically)
     wf("Song/bad.mid", song_mid(500000)[:14])
+    wf("Cursor/bad.CUR", struct.pack("<2H", 10, 24))
+    wf("Lyrics/bad.LYR", tis_encode("เพลงเสีย") + b"\n" + tis_encode("ศิลปิน") + b"\n"
+       + b"\n" + b"\n" + tis_encode("บรรทัดร้อง") + b"\n")
 
     # short: fewer than 4 lyric lines -> readLine() on EOF returns ""
     short = tis_encode("เพลงสั้น") + b"\n" + tis_encode("ศิลปิน") + b"\n" + b"\n" + b"\n"
@@ -239,6 +243,20 @@ def make_ncn_and_kar():
         + b"\r\n" + b"\r\n" \
         + tis_encode("ทดสอบซีอาร์แอลเอฟ") + b"\r\n"
     wf("Lyrics/crlf.lyr", crlf)
+
+    # mixed: LF, lone CR, CRLF and LF in one file -> pins readLine's
+    # earliest-terminator rule (Qt consumes "a\r" then "b\r\n" as two lines)
+    mixed = tis_encode("เพลงผสม") + b"\n" + tis_encode("ศิลปิน") + b"\r" + b"\n\r\n" \
+        + tis_encode("บรรทัดหนึ่ง") + b"\n" + tis_encode("บรรทัดสอง") + b"\r\n" \
+        + tis_encode("บรรทัดสาม") + b"\n"
+    wf("Lyrics/mixed.lyr", mixed)
+
+    # mixed2: lone \r inside a line followed later by \n — Qt readLine ends
+    # the line at the EARLIEST terminator ("AAA\r" then "BB\r\n"), the naive
+    # find('\n') rule would swallow "BB" into line 1. Six lines so the
+    # readLyrics remainder differs between the two rules ("EEE\nFFF\n").
+    mixed2 = b"AAA\rBBB\rCCC\nDDD\nEEE\nFFF\nGGG\n"
+    wf("Lyrics/mixed2.lyr", mixed2)
 
     # kar: multi-dot filename + non-integer first tempo (618927 us -> 96.945 -> 96)
     with open(os.path.join(kar, "song name.v2.kar"), "wb") as f:
