@@ -1,0 +1,17 @@
+{"op":"readCurFile","file":"fixtures/ncn/Cursor/12345.CUR","resolution":96}
+{"op":"readCurFile","file":"fixtures/ncn/Cursor/alt.cur","resolution":96}
+{"op":"readCurData","data_b64":"CgAGAMAHAA==","resolution":96}
+{"op":"readLyrics","file":"fixtures/ncn/Lyrics/12345.LYR"}
+{"op":"readLyrics","file":"fixtures/ncn/Lyrics/short.lyr"}
+{"op":"readLyrics","file":"fixtures/ncn/Lyrics/crlf.lyr"}
+{"op":"getCurFilePath","mid":"fixtures/ncn/Song/12345.mid"}
+{"op":"getCurFilePath","mid":"fixtures/ncn/Song/alt.mid"}
+{"op":"getCurFilePath","mid":"fixtures/ncn/Song/alt2.mid"}
+{"op":"getCurFilePath","mid":"fixtures/ncn/Song/none.mid"}
+{"op":"getLyrFilePath","mid":"fixtures/ncn/Song/12345.mid"}
+{"op":"getLyrFilePath","mid":"fixtures/ncn/Song/alt.mid"}
+{"op":"getLyrFilePath","mid":"fixtures/ncn/Song/alt2.mid"}
+{"op":"getLyrFilePath","mid":"fixtures/ncn/Song/none.mid"}
+{"op":"isNCNPath","dir":"fixtures/ncn"}
+{"op":"isNCNPath","dir":"fixtures/kar"}
+{"op":"isNCNPath","dir":"fixtures"}

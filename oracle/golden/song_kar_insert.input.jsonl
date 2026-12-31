@@ -1,0 +1,2 @@
+{"op":"newSession","id":"s2","db":"/home/somchaip/workspace/rusty-karaoke/oracle/tmp93awsczm/s2.db3"}
+{"op":"insertKAR","session":"s2","karPath":"fixtures/kar","songId":"-------","karFilePath":"fixtures/kar/song name.v2.kar","fileName":"song name.v2.kar"}

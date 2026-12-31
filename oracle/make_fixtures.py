@@ -159,7 +159,97 @@ def main():
     ]
     write("beyond_eof.mid", header(1, 2, (96).to_bytes(2, "big")) + track(bt0))
 
+    make_ncn_and_kar()
+
     print("fixtures written to", OUT)
+
+
+# --------------------------------------------------------------- M2: NCN/KAR
+
+def tis_encode(s: str) -> bytes:
+    """Unicode -> TIS-620 bytes, inverse of the oracle-pinned Qt table."""
+    out = bytearray()
+    for ch in s:
+        cp = ord(ch)
+        if cp < 0x80:
+            out.append(cp)
+        elif 0x0E01 <= cp <= 0x0E3A:
+            out.append(0xA1 + (cp - 0x0E01))
+        elif cp == 0x0E3F:
+            out.append(0xDF)
+        elif 0x0E40 <= cp <= 0x0E5B:
+            out.append(0xE0 + (cp - 0x0E40))
+        else:
+            raise ValueError(f"cannot encode {ch!r} (U+{cp:04X}) to TIS-620")
+    return bytes(out)
+
+
+def song_mid(micros: int) -> bytes:
+    """Minimal fmt0 MIDI: tempo + 2 notes + EOT (used for NCN/KAR song files)."""
+    evs = [
+        meta(0x51, micros.to_bytes(3, "big")),
+        note_on(0, 0x3C, 0x64, 96),
+        note_off(0, 0x3C, 96),
+        meta(0x2F, b""),
+    ]
+    return header(0, 1, (96).to_bytes(2, "big")) + track(evs)
+
+
+def make_ncn_and_kar():
+    import struct
+    ncn = os.path.join(OUT, "ncn")
+    kar = os.path.join(OUT, "kar")
+    for sub in ("Song", "Cursor", "Lyrics"):
+        os.makedirs(os.path.join(ncn, sub), exist_ok=True)
+    os.makedirs(kar, exist_ok=True)
+
+    def wf(rel, data):
+        with open(os.path.join(ncn, rel), "wb") as f:
+            f.write(data)
+
+    # 12345: complete NCN song (bpm 120), .CUR with an odd trailing byte
+    wf("Song/12345.mid", song_mid(500000))
+    wf("Cursor/12345.CUR", struct.pack("<4H", 10, 24, 200, 7) + bytes([7]))
+    lyr = tis_encode("เพลงทดสอบ") + b"\n" + tis_encode("นักร้องตัวอย่าง") + b"\n" \
+        + tis_encode("C") + b"\n" + b"\n" \
+        + tis_encode("บรรทัดร้องหนึ่ง") + b"\n" \
+        + tis_encode("บรรทัดร้องสอง") + b"\n" \
+        + tis_encode("บรรทัดร้องสาม") + b"\n" \
+        + tis_encode("บรรทัดร้องสี่") + b"\n"
+    wf("Lyrics/12345.LYR", lyr)
+
+    # alt: lowercase .cur/.lyr variants (empty payloads — existence-only pins)
+    wf("Song/alt.mid", song_mid(500000))
+    wf("Cursor/alt.cur", b"")
+    wf("Lyrics/alt.lyr", lyr)
+
+    # alt2: mixed-case .Cur (existence pin; no .lyr variant -> lyr miss)
+    wf("Song/alt2.mid", song_mid(500000))
+    wf("Cursor/alt2.Cur", b"")
+
+    # bad: truncated midi -> firstBpm 0 -> insertNCN false
+    wf("Song/bad.mid", song_mid(500000)[:14])
+
+    # short: fewer than 4 lyric lines -> readLine() on EOF returns ""
+    short = tis_encode("เพลงสั้น") + b"\n" + tis_encode("ศิลปิน") + b"\n" + b"\n" + b"\n"
+    wf("Lyrics/short.lyr", short)
+
+    # crlf: CRLF line endings -> QTextStream::readLine strips \r\n
+    crlf = tis_encode("เพลงซีอาร์แอลเอฟ") + b"\r\n" + tis_encode("ศิลปิน") + b"\r\n" \
+        + b"\r\n" + b"\r\n" \
+        + tis_encode("ทดสอบซีอาร์แอลเอฟ") + b"\r\n"
+    wf("Lyrics/crlf.lyr", crlf)
+
+    # kar: multi-dot filename + non-integer first tempo (618927 us -> 96.945 -> 96)
+    with open(os.path.join(kar, "song name.v2.kar"), "wb") as f:
+        evs = [
+            meta(0x51, (618927).to_bytes(3, "big")),
+            meta(0x05, "ชื่อเพลงคาราโอเกะ".encode("utf-8"), delta=96),
+            note_on(0, 0x3C, 0x64, 96),
+            note_off(0, 0x3C, 96),
+            meta(0x2F, b""),
+        ]
+        f.write(header(0, 1, (96).to_bytes(2, "big")) + track(evs))
 
 
 if __name__ == "__main__":

@@ -58,6 +58,97 @@ def ops_for(fixture, valid):
     return ops
 
 
+SONG_HARNESS = os.path.join(HERE, "song_harness")
+if not os.access(SONG_HARNESS, os.X_OK):
+    subprocess.run(["make", "-s", "song_harness"], cwd=HERE, check=True)
+
+
+def run_scenario(harness, ops, name):
+    """Run one scenario script through a fresh harness process (cwd=HERE so
+    relative fixture paths resolve). Returns (input_lines, output_text)."""
+    lines = "\n".join(json.dumps(o, separators=(",", ":")) for o in ops) + "\n"
+    with subprocess.Popen([harness], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, cwd=HERE) as p:
+        out, _ = p.communicate(lines)
+    base = os.path.join(OUT, name)
+    with open(base + ".input.jsonl", "w") as f:
+        f.write(lines)
+    with open(base + ".jsonl", "w") as f:
+        f.write(out)
+    return len(out.strip().splitlines())
+
+
+def song_scenarios():
+    """M2 scenarios through song_harness (Utils/SongDatabase originals)."""
+    import shutil
+    import tempfile
+
+    N = "fixtures/ncn"
+    K = "fixtures/kar"
+    total = 0
+    with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+        db = os.path.join(tmp, "s1.db3")
+        # 1) cur/lyr/paths — no session needed
+        ops = [
+            {"op": "readCurFile", "file": N + "/Cursor/12345.CUR", "resolution": 96},
+            {"op": "readCurFile", "file": N + "/Cursor/alt.cur", "resolution": 96},
+            {"op": "readCurData", "data_b64": "CgAGAMAHAA==", "resolution": 96},
+            {"op": "readLyrics", "file": N + "/Lyrics/12345.LYR"},
+            {"op": "readLyrics", "file": N + "/Lyrics/short.lyr"},
+            {"op": "readLyrics", "file": N + "/Lyrics/crlf.lyr"},
+            {"op": "getCurFilePath", "mid": N + "/Song/12345.mid"},
+            {"op": "getCurFilePath", "mid": N + "/Song/alt.mid"},
+            {"op": "getCurFilePath", "mid": N + "/Song/alt2.mid"},
+            {"op": "getCurFilePath", "mid": N + "/Song/none.mid"},
+            {"op": "getLyrFilePath", "mid": N + "/Song/12345.mid"},
+            {"op": "getLyrFilePath", "mid": N + "/Song/alt.mid"},
+            {"op": "getLyrFilePath", "mid": N + "/Song/alt2.mid"},
+            {"op": "getLyrFilePath", "mid": N + "/Song/none.mid"},
+            {"op": "isNCNPath", "dir": "fixtures/ncn"},
+            {"op": "isNCNPath", "dir": "fixtures/kar"},
+            {"op": "isNCNPath", "dir": "fixtures"},
+        ]
+        total += run_scenario(SONG_HARNESS, ops, "song_cur_lyr")
+        # 2) insertNCN
+        ops = [
+            {"op": "newSession", "id": "s1", "db": db},
+            {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "12345",
+             "mid": N + "/Song/12345.mid"},
+            {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "bad",
+             "mid": N + "/Song/bad.mid"},
+            {"op": "insertNCN", "session": "s1", "ncnPath": N, "songId": "alt2",
+             "mid": N + "/Song/alt2.mid"},
+        ]
+        total += run_scenario(SONG_HARNESS, ops, "song_ncn_insert")
+        # 3) insertKAR
+        ops = [
+            {"op": "newSession", "id": "s2", "db": os.path.join(tmp, "s2.db3")},
+            {"op": "insertKAR", "session": "s2", "karPath": K, "songId": "-------",
+             "karFilePath": K + "/song name.v2.kar", "fileName": "song name.v2.kar"},
+        ]
+        total += run_scenario(SONG_HARNESS, ops, "song_kar_insert")
+        # 4) search: seed NCN + KAR, then exercise all search types incl.
+        # next/prev/nextType cycling and the KAR arm of ByAll.
+        ops = [
+            {"op": "newSession", "id": "s3", "db": os.path.join(tmp, "s3.db3")},
+            {"op": "insertNCN", "session": "s3", "ncnPath": N, "songId": "12345",
+             "mid": N + "/Song/12345.mid"},
+            {"op": "insertKAR", "session": "s3", "karPath": K, "songId": "-------",
+             "karFilePath": K + "/song name.v2.kar", "fileName": "song name.v2.kar"},
+            {"op": "search", "session": "s3", "type": 0, "text": "เพลง"},
+            {"op": "searchNext", "session": "s3"},
+            {"op": "searchPrev", "session": "s3"},
+            {"op": "search", "session": "s3", "type": 0, "text": "name"},
+            {"op": "search", "session": "s3", "type": 1, "text": "12345"},
+            {"op": "search", "session": "s3", "type": 2, "text": "ทดสอบ"},
+            {"op": "search", "session": "s3", "type": 3, "text": "นักร้อง"},
+            {"op": "search", "session": "s3", "type": 0, "text": "zzz"},
+            {"op": "nextType", "session": "s3", "text": "12345"},
+        ]
+        total += run_scenario(SONG_HARNESS, ops, "song_search")
+    return total
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     total = 0
@@ -65,7 +156,7 @@ def main():
         ops = ops_for(fixture, valid)
         lines = "\n".join(json.dumps(o, separators=(",", ":")) for o in ops) + "\n"
         with subprocess.Popen([HARNESS], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True) as p:
+                              text=True, cwd=HERE) as p:
             out, _ = p.communicate(lines)
         base = os.path.join(OUT, fixture)
         with open(base + ".input.jsonl", "w") as f:
@@ -75,6 +166,7 @@ def main():
         n = len(out.strip().splitlines())
         total += n
         print(f"{fixture}: {n} cases")
+    total += song_scenarios()
     print(f"total {total} golden cases in {OUT}")
 
 

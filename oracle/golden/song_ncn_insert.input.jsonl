@@ -1,0 +1,4 @@
+{"op":"newSession","id":"s1","db":"/home/somchaip/workspace/rusty-karaoke/oracle/tmp93awsczm/s1.db3"}
+{"op":"insertNCN","session":"s1","ncnPath":"fixtures/ncn","songId":"12345","mid":"fixtures/ncn/Song/12345.mid"}
+{"op":"insertNCN","session":"s1","ncnPath":"fixtures/ncn","songId":"bad","mid":"fixtures/ncn/Song/bad.mid"}
+{"op":"insertNCN","session":"s1","ncnPath":"fixtures/ncn","songId":"alt2","mid":"fixtures/ncn/Song/alt2.mid"}
