@@ -16,7 +16,13 @@ cargo build --workspace
 cargo run -p rusty-core --bin dump-midi <file.mid>     # M1: parse a MIDI file (oracle-format)
 cargo run -p rusty-core --bin import-db old.db3        # M2: import existing HandyKaraoke Database.db3
 cargo run -p rusty-core --bin list-songs [db]          # M2: list songs as JSONL
+cargo run -p rusty-audio --bin play-midi -- --soundfont my.sf2 song.mid
+                                                       # M3: audible karaoke playback
 ```
+
+Playback controls (press Enter after each): space=pause/resume, +/- bpm ±5,
+t/T transpose ±1, m CH mute toggle, s MS seek, q quit. Requires any SF2
+soundfont (HandyKaraoke's or a free one, e.g. TimGM6mb.sf2).
 
 Songs: NCN (Songs/{Song,Cursor,Lyrics} with .mid + .cur + .lyr in TIS-620),
 embedded-lyric .mid/.kar. Song database is SQLite, schema-compatible with

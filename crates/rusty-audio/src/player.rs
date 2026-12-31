@@ -136,6 +136,10 @@ impl PlayerCore {
         self.sequencer.transpose()
     }
 
+    pub fn bpm_speed(&self) -> i32 {
+        self.sequencer.bpm_speed()
+    }
+
     pub fn is_muted(&self, channel: u8) -> bool {
         self.sequencer.is_muted(channel)
     }
