@@ -13,5 +13,11 @@ Spec: `../docs/superpowers/specs/2026-12-31-rustykaraoke-design.md`
 
 ```
 cargo build --workspace
-cargo run -p rusty-core --bin dump-midi <file.mid>   # from M1 on
+cargo run -p rusty-core --bin dump-midi <file.mid>     # M1: parse a MIDI file (oracle-format)
+cargo run -p rusty-core --bin import-db old.db3        # M2: import existing HandyKaraoke Database.db3
+cargo run -p rusty-core --bin list-songs [db]          # M2: list songs as JSONL
 ```
+
+Songs: NCN (Songs/{Song,Cursor,Lyrics} with .mid + .cur + .lyr in TIS-620),
+embedded-lyric .mid/.kar. Song database is SQLite, schema-compatible with
+HandyKaraoke's Database.db3.
