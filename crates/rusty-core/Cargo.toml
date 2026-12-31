@@ -7,4 +7,5 @@ description = "Oracle-verified karaoke core: MIDI parsing, lyric timing, song da
 
 [dependencies]
 base64 = "0.22"
+rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"

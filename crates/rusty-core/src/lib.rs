@@ -5,6 +5,7 @@
 
 pub mod ncn;
 pub mod parser;
+pub mod songdb;
 pub mod time;
 pub mod types;
 
