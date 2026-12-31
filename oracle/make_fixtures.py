@@ -117,7 +117,10 @@ def main():
         meta(0x03, b"Words"),
         meta(0x01, b"@T Kar Fixture", delta=96),             # skipped (@ prefix)
         meta(0x01, b"@I Some info", delta=0),                # skipped (@ prefix)
-        meta(0x01, TIS[:8] + bytes([0x85]), delta=96),       # TIS-620 syllables + codec-gap byte (0x80-0xA0)
+        meta(0x01, TIS[:8] + bytes([0x85]), delta=96),       # TIS-620 syllables + codec-gap byte
+        # every undefined/defined 0x80-0xA0 slot + undefined 0xDB-0xFF slots,
+        # all through the locale codec path — pins the full TIS-620 table
+        meta(0x01, bytes(range(0x80, 0xA1)) + bytes(range(0xDB, 0x100)), delta=0),
         meta(0x01, b"/", delta=192),                         # line marker
         meta(0x01, b"OK", delta=96),
         meta(0x01, b"\\", delta=0),                          # line marker
@@ -146,6 +149,15 @@ def main():
         meta(0x2F, b""),
     ]
     write("multi_tempo.mid", header(1, 2, (96).to_bytes(2, "big")) + track(t0) + track(t1))
+
+    # beyond-EOF chunk: header claims 2 tracks but the file ends after track0.
+    # Original: reused chunkID buffer retains "MTrk" -> read() returns true;
+    # the parse loop is skipped by atEnd. Pins the buffer-reuse semantics.
+    bt0 = [
+        meta(0x51, (500000).to_bytes(3, "big")),
+        meta(0x2F, b""),
+    ]
+    write("beyond_eof.mid", header(1, 2, (96).to_bytes(2, "big")) + track(bt0))
 
     print("fixtures written to", OUT)
 

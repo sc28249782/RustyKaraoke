@@ -101,9 +101,13 @@ impl<'a> Reader<'a> {
         self.pos >= self.data.len()
     }
 
+    /// Reads up to n bytes; clamps pos into range so a chunk size that runs
+    /// past EOF behaves like QFile (reads return nothing, seek is harmless)
+    /// instead of panicking.
     fn read_n(&mut self, n: usize) -> &'a [u8] {
-        let end = (self.pos + n).min(self.data.len());
-        let s = &self.data[self.pos..end];
+        let start = self.pos.min(self.data.len());
+        let end = (start + n).min(self.data.len());
+        let s = &self.data[start..end];
         self.pos = end;
         s
     }
@@ -246,8 +250,14 @@ fn parse(data: &[u8], seek_file_chunk_id: bool) -> Result<MidiFile, MidiError> {
     let mut r = Reader { data, pos: 0 };
     let mut b = FileBuilder::new();
 
-    let chunk_id = r.read_n(4);
-    if !seek_file_chunk_id && chunk_id != b"MThd" {
+    // The original declares `char chunkID[4]` once in read() and REUSES it
+    // across track iterations — at EOF the read leaves the buffer untouched,
+    // so a trailing bogus chunk still compares equal to "MTrk" (pinned by
+    // the beyond_eof.mid golden). Replicate the buffer reuse.
+    let mut chunk_id = [0u8; 4];
+    let hdr = r.read_n(4);
+    chunk_id[..hdr.len()].copy_from_slice(hdr);
+    if !seek_file_chunk_id && chunk_id != *b"MThd" {
         return Err(MidiError::Read);
     }
 
@@ -287,11 +297,12 @@ fn parse(data: &[u8], seek_file_chunk_id: bool) -> Result<MidiFile, MidiError> {
     }
 
     for t in 0..b.number_of_tracks {
-        let chunk_id = r.read_n(4);
+        let id = r.read_n(4); // at EOF: empty — chunk_id keeps its previous bytes
+        chunk_id[..id.len()].copy_from_slice(id);
         let chunk_size = r.u32();
         let chunk_start = r.pos;
 
-        if chunk_id != b"MTrk" {
+        if chunk_id != *b"MTrk" {
             return Err(MidiError::Read);
         }
 
@@ -305,8 +316,15 @@ fn parse(data: &[u8], seek_file_chunk_id: bool) -> Result<MidiFile, MidiError> {
             let mut status = r.read_n(1).first().copied().unwrap_or(0);
 
             if (status & 0x80) == 0 {
+                // The original replays runningStatus and, if it is still 0
+                // (no status seen yet), falls through the switch consuming
+                // nothing — an INFINITE LOOP (original hangs, UB we cannot
+                // pin). Fail closed instead: same verdicts on all goldens.
+                if running_status == 0 {
+                    return Err(MidiError::Read);
+                }
                 status = running_status;
-                r.pos -= 1;
+                r.pos = r.pos.saturating_sub(1);
             } else {
                 running_status = status;
             }
@@ -483,7 +501,11 @@ pub fn first_bpm(path: &Path) -> i32 {
         pos: 0,
     };
 
-    r.read_n(4); // cId (unchecked, as the original)
+    // Same buffer-reuse semantics as read(): cId persists across track reads,
+    // so a file truncated between tracks still passes the MTrk check.
+    let mut c_id = [0u8; 4];
+    let hdr = r.read_n(4);
+    c_id[..hdr.len()].copy_from_slice(hdr);
     let c_size = r.u32();
     if c_size != 6 {
         return 0;
@@ -496,12 +518,13 @@ pub fn first_bpm(path: &Path) -> i32 {
     r.read_n(2); // divResolution (ignored, as the original)
 
     for _ in 0..n_tracks {
-        let id = r.read_n(4);
+        let id = r.read_n(4); // at EOF: empty — c_id keeps its previous bytes
+        c_id[..id.len()].copy_from_slice(id);
         let c_size = r.u32();
-        if id != b"MTrk" {
+        if c_id != *b"MTrk" {
             return 0;
         }
-        r.pos += c_size as usize;
+        r.pos = r.pos.saturating_add(c_size as usize);
     }
 
     r.pos = 0;
@@ -517,17 +540,29 @@ pub fn first_bpm(path: &Path) -> i32 {
     if meta_number != 0x51 || lenght != 3 {
         return 120;
     }
-    let d = r.read_n(3);
+    // Zero-pad short reads: the original reads uninitialized stack bytes here
+    // (a plausible truncation point); zero-fill is the documented, safe
+    // deviation — same verdicts on every golden case.
+    let mut d = [0u8; 3];
+    for (i, byte) in r.read_n(3).iter().enumerate() {
+        d[i] = *byte;
+    }
     let midi_tempo = ((d[0] as i32) << 16) | ((d[1] as i32) << 8) | d[2] as i32;
+    if midi_tempo == 0 {
+        // Original SIGFPEs (integer division by zero); the port returns 0.
+        return 0;
+    }
     60000000 / midi_tempo
 }
 
 // ------------------------------------------------------------- TIS-620 codec
 
-/// Qt "TIS-620" codec decode (codecForLocale pinned by the harness).
-/// Qt aliases TIS-620 to its CP874 table: 0x80-0xA0 follow the Windows-874
-/// mapping (punctuation from CP1252), 0xA1-0xDA -> U+0E01..U+0E3A,
-/// 0xDF-0xFB -> U+0E3F..U+0E5B; unassigned bytes -> U+FFFD.
+/// Qt "TIS-620" codec decode (codecForLocale pinned by the harness), table
+/// pinned byte-for-byte by the oracle golden (fmt1_kar codec-gap event):
+/// 0x80 -> €; 0x85 -> …; 0x91-0x94 -> quote marks; 0x95-0x97 -> bullet/dashes;
+/// 0xA0 -> NBSP; remaining 0x81-0x9F -> the identical C1 control U+00xx;
+/// 0xA1-0xDA -> U+0E01..U+0E3A; 0xDF -> ฿; 0xE0-0xFB -> U+0E40..U+0E5B;
+/// 0xDB-0xDE and 0xFC-0xFF -> PUA U+F8C1..F8C8. No byte maps to U+FFFD.
 pub(crate) fn decode_tis620(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| tis620_char(b)).collect()
 }
@@ -536,15 +571,7 @@ fn tis620_char(b: u8) -> char {
     match b {
         0x00..=0x7F => b as char,
         0x80 => '\u{20AC}',
-        0x82 => '\u{201A}',
-        0x83 => '\u{0192}',
-        0x84 => '\u{201E}',
         0x85 => '\u{2026}',
-        0x86 => '\u{2020}',
-        0x87 => '\u{2021}',
-        0x88 => '\u{02C6}',
-        0x89 => '\u{2030}',
-        0x8B => '\u{2039}',
         0x91 => '\u{2018}',
         0x92 => '\u{2019}',
         0x93 => '\u{201C}',
@@ -552,15 +579,12 @@ fn tis620_char(b: u8) -> char {
         0x95 => '\u{2022}',
         0x96 => '\u{2013}',
         0x97 => '\u{2014}',
-        0x98 => '\u{02DC}',
-        0x99 => '\u{2122}',
-        0x9A => '\u{0161}',
-        0x9B => '\u{203A}',
-        0x9F => '\u{017D}',
         0xA0 => '\u{00A0}',
+        0x81..=0x9F => b as char, // C1 controls (Latin-1 identity)
         0xA1..=0xDA => char::from_u32(0x0E01 + (b as u32 - 0xA1)).unwrap_or('\u{FFFD}'),
+        0xDB..=0xDE => char::from_u32(0xF8C1 + (b as u32 - 0xDB)).unwrap_or('\u{FFFD}'), // PUA
         0xDF => '\u{0E3F}',
         0xE0..=0xFB => char::from_u32(0x0E40 + (b as u32 - 0xE0)).unwrap_or('\u{FFFD}'),
-        _ => '\u{FFFD}',
+        0xFC..=0xFF => char::from_u32(0xF8C5 + (b as u32 - 0xFC)).unwrap_or('\u{FFFD}'), // PUA
     }
 }

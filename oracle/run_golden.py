@@ -15,6 +15,8 @@ import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = os.path.join(HERE, "midi_harness")
+if not os.access(HARNESS, os.X_OK):
+    subprocess.run(["make", "-s", "midi_harness"], cwd=HERE, check=True)
 FIXDIR = os.path.join(HERE, "fixtures")
 OUT = os.path.join(HERE, "golden")
 
@@ -25,7 +27,7 @@ BARS = [0, 1, 2, 3, 10]
 TIMES_S = [0.0, 0.5, 1.0, 2.5, 10.0]
 TIMES_MS = [0, 500, 1000, 2500, 10000]
 
-VALID = ["fmt0_ppq96", "utf8", "fmt1_kar", "smpte", "multi_tempo"]
+VALID = ["fmt0_ppq96", "utf8", "fmt1_kar", "smpte", "multi_tempo", "beyond_eof"]
 ALL = VALID + ["empty", "truncated"]
 
 

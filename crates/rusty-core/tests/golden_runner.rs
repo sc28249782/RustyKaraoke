@@ -1,4 +1,5 @@
 //! Shared oracle-golden helpers for M1 integration tests.
+#![allow(dead_code)]
 //! Included by tests via `#[path = "golden_runner.rs"] mod golden_runner;`.
 
 use serde_json::Value;

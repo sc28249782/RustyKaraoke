@@ -3,6 +3,7 @@
 # JSONL as the original C++ harness for every fixture.
 set -e
 cd "$(dirname "$0")"
+[ -x ./midi_harness ] || make -s midi_harness
 for f in fixtures/*.mid; do
   n=$(basename "$f" .mid)
   op="{\"op\":\"read\",\"file\":\"$(pwd)/$f\",\"seekFileChunkID\":false}"
