@@ -8,3 +8,8 @@
 QMake version 3.1
 Using Qt version 5.15.18 in /usr/lib/x86_64-linux-gnu
 cmake version 4.2.3
+
+## Spike verdict (Task 4)
+- `rust-anything analyze .` sees only language-native units (make_fixtures.py -> Python/PyO3 unit); the C++/Qt harness is invisible to it.
+- `rust-anything record` requires a `bridge`-made crate (`rust-anything.json`); `bridge . make_fixtures.py` proved the tool only bridges source-language units, not a custom C++ JSONL executable contract.
+- Verdict: **golden-file fallback** — `run_golden.py` runs midi_harness over all fixtures/ops; `oracle/golden/*.{input,jsonl}.jsonl` committed as the M1 oracle. Bridge artifacts removed.
