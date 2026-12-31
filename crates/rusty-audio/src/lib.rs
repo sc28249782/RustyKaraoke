@@ -1,1 +1,1 @@
-// placeholder — M1 fills rusty-core
+pub mod synth;

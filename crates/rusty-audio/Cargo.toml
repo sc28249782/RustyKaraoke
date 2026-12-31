@@ -8,3 +8,4 @@ description = "Synth trait + rustysynth backend + realtime player"
 [dependencies]
 cpal = "0.15"
 rusty-core = { path = "../rusty-core" }
+rustysynth = "1"
