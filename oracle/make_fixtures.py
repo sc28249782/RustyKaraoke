@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Generate MIDI fixtures for the M1 oracle (stdlib only).
+
+Fixtures pin, per the plan's Review Focus:
+- running status + varlen > 0x7F           -> fmt0_ppq96.mid
+- TIS-620 lyric bytes (FF 05 path)         -> fmt0_ppq96.mid (incl. 0x98 codec-gap byte)
+- KARA text path (@T/@I skipped, \\ / line markers, Words track name)
+- UTF-8 lyric bytes                        -> utf8.mid
+- SMPTE division                           -> smpte.mid
+- multi-tempo map                          -> multi_tempo.mid
+- invalid inputs                           -> empty.mid, truncated.mid
+"""
+import os
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+
+def varlen(n):
+    if n == 0:
+        return b"\x00"
+    out = bytearray()
+    while n:
+        out.insert(0, (n & 0x7F) | (0x80 if len(out) else 0))
+        n >>= 7
+    return bytes(out)
+
+
+def chunk(name, payload):
+    return name + len(payload).to_bytes(4, "big") + payload
+
+
+def meta(num, data, delta=0):
+    return varlen(delta) + bytes([0xFF, num]) + varlen(len(data)) + data
+
+
+def track(events):
+    return chunk(b"MTrk", b"".join(events))
+
+
+def header(fmt, ntracks, division):
+    return chunk(b"MThd", bytes([0, fmt]) + ntracks.to_bytes(2, "big") + division)
+
+
+def note_off(chan, note, delta):     # 0x80
+    return varlen(delta) + bytes([0x80 | chan, note, 0x40])
+
+
+def note_on(chan, note, vel, delta):
+    return varlen(delta) + bytes([0x90 | chan, note, vel])
+
+
+def controller(chan, num, val, delta):
+    return varlen(delta) + bytes([0xB0 | chan, num, val])
+
+
+def program_change(chan, prog, delta):
+    return varlen(delta) + bytes([0xC0 | chan, prog])
+
+
+def pitch_bend(chan, lsb, msb, delta):
+    return varlen(delta) + bytes([0xE0 | chan, lsb, msb])
+
+
+TIS = "¡ÃÐàÃ×Í§ÊËÃéÍÂ".encode("latin-1") + bytes([0x98])  # TIS-620 bytes incl. codec-gap 0x98
+UTF8 = "สวัสดีครับ".encode("utf-8")
+
+
+def ev0096():
+    """Track used by fmt0_ppq96 / utf8: tempo+timesig+name, notes with running
+    status and a varlen delta > 127, controller/program/pitchbend, lyrics."""
+    evs = [
+        meta(0x51, (500000).to_bytes(3, "big")),            # 120 bpm
+        meta(0x58, bytes([4, 2, 24, 8])),                    # 4/4
+        meta(0x03, b"Test"),                                 # track name
+        note_on(0, 0x3C, 0x64, 96),
+        varlen(96) + bytes([0x3C, 0x00]),                    # running status: 0x90, vel 0 -> NoteOff
+        note_on(0, 0x40, 0x7F, 192),
+        varlen(128) + bytes([0x40, 0x00]),                   # varlen delta 128, running status NoteOff
+        note_on(0, 0x41, 0x64, 0),                           # zero delta
+        note_off(0, 0x41, 240),
+        controller(0, 7, 0x64, 0),
+        program_change(0, 0, 0),
+        pitch_bend(0, 0x00, 0x40, 0),                        # center bend
+        meta(0x05, TIS, delta=96),                           # FF 05 lyrics, TIS-620
+        meta(0x2F, b"", delta=0),                            # end of track
+    ]
+    return evs
+
+
+def write(name, data):
+    path = os.path.join(OUT, name)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+
+    # invalid inputs
+    write("empty.mid", b"")
+    write("truncated.mid", header(0, 1, (96).to_bytes(2, "big")))  # header, no MTrk chunk
+
+    # fmt0, PPQ 96, TIS-620 lyrics on FF 05 path
+    write("fmt0_ppq96.mid", header(0, 1, (96).to_bytes(2, "big")) + track(ev0096()))
+
+    # same but UTF-8 lyrics
+    evs = ev0096()
+    evs[-2] = meta(0x05, UTF8, delta=96)
+    write("utf8.mid", header(0, 1, (96).to_bytes(2, "big")) + track(evs))
+
+    # fmt1 kar: track0 = tempo, track1 named "Words" with FF 01 text path
+    t0 = [
+        meta(0x51, (600000).to_bytes(3, "big")),             # 100 bpm
+        meta(0x58, bytes([4, 2, 24, 8])),
+    ]
+    t1 = [
+        meta(0x03, b"Words"),
+        meta(0x01, b"@T Kar Fixture", delta=96),             # skipped (@ prefix)
+        meta(0x01, b"@I Some info", delta=0),                # skipped (@ prefix)
+        meta(0x01, TIS[:8], delta=96),                       # TIS-620 syllables
+        meta(0x01, b"/", delta=192),                         # line marker
+        meta(0x01, b"OK", delta=96),
+        meta(0x01, b"\\", delta=0),                          # line marker
+        meta(0x2F, b""),
+    ]
+    write("fmt1_kar.mid", header(1, 2, (96).to_bytes(2, "big")) + track(t0) + track(t1))
+
+    # SMPTE-30 division: 0xE2 = -30 (SMPTE30), fps byte 30
+    smpte_evs = [
+        note_on(0, 0x3C, 0x64, 30),
+        note_off(0, 0x3C, 30),
+        meta(0x51, (500000).to_bytes(3, "big"), delta=0),    # tempo present but unused in SMPTE time math
+        meta(0x2F, b""),
+    ]
+    write("smpte.mid", header(0, 1, bytes([0xE2, 30])) + track(smpte_evs))
+
+    # multi-tempo: 120 -> 90 at tick 384 on track0; notes on track1
+    t0 = [
+        meta(0x51, (500000).to_bytes(3, "big")),
+        meta(0x51, (666666).to_bytes(3, "big"), delta=384),  # ~90 bpm
+        meta(0x2F, b""),
+    ]
+    t1 = [
+        note_on(1, 0x43, 0x64, 0),
+        note_off(1, 0x43, 480),
+        meta(0x2F, b""),
+    ]
+    write("multi_tempo.mid", header(1, 2, (96).to_bytes(2, "big")) + track(t0) + track(t1))
+
+    print("fixtures written to", OUT)
+
+
+if __name__ == "__main__":
+    main()
