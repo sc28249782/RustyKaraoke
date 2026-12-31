@@ -1,0 +1,10 @@
+# Oracle spike notes — M1
+
+## Toolchain (Task 2)
+- rust-anything 6.5.0 installed via `cargo install rust-anything` (needed rustc >= 1.97; rustup updated 1.95 -> 1.101.0).
+- `rust-anything doctor`: cargo/node/python3/cc/go/php ok; optional ruby/java/kotlin/dotnet/pwsh/swift missing — not needed for C path.
+- apt: cmake + qtbase5-dev installed OK (Ubuntu 26.04, Qt 5.15.18).
+- qmake: see below.
+QMake version 3.1
+Using Qt version 5.15.18 in /usr/lib/x86_64-linux-gnu
+cmake version 4.2.3
