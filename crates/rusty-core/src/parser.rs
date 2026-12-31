@@ -31,6 +31,8 @@ pub struct MidiFile {
     controller_events: Vec<MidiEvent>,
     program_change_events: Vec<MidiEvent>,
     time_signature_events: Vec<MidiEvent>,
+
+    single_tempo: bool,
 }
 
 impl MidiFile {
@@ -69,6 +71,12 @@ impl MidiFile {
     }
     pub fn time_signature_events(&self) -> &[MidiEvent] {
         &self.time_signature_events
+    }
+    pub fn is_single_tempo(&self) -> bool {
+        self.single_tempo
+    }
+    pub fn set_single_tempo(&mut self, single: bool) {
+        self.single_tempo = single;
     }
 }
 
@@ -453,6 +461,7 @@ fn parse(data: &[u8], seek_file_chunk_id: bool) -> Result<MidiFile, MidiError> {
         controller_events: b.controller_events,
         program_change_events: b.program_change_events,
         time_signature_events: b.time_signature_events,
+        single_tempo: false,
     })
 }
 

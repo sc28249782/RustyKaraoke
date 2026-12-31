@@ -4,6 +4,7 @@
 //! HandyKaraoke C++ classes, gated by golden files in `../../oracle/`.
 
 pub mod parser;
+pub mod time;
 pub mod types;
 
 pub use parser::{first_bpm, read_midi, MidiFile};

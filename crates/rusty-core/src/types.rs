@@ -90,6 +90,20 @@ pub struct MidiEvent {
     pub data: Vec<u8>,
 }
 
+impl MidiEvent {
+    /// Original MidiEvent::bpm(): 0 for non-tempo events, else 60000000/tempo.
+    pub fn bpm(&self) -> f32 {
+        if (self.event_type != EventType::Meta) || (self.meta_type != MetaType::SetTempo) {
+            return 0.0;
+        }
+        let d0 = *self.data.first().unwrap_or(&0) as i32;
+        let d1 = *self.data.get(1).unwrap_or(&0) as i32;
+        let d2 = *self.data.get(2).unwrap_or(&0) as i32;
+        let midi_tempo = (d0 << 16) | (d1 << 8) | d2;
+        (60000000.0 / midi_tempo as f64) as f32
+    }
+}
+
 #[derive(Debug)]
 pub enum MidiError {
     /// Original read() returned false (bad header, bad chunk, missing file, …).
