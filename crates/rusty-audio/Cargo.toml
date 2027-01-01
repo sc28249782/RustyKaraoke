@@ -3,4 +3,9 @@ name = "rusty-audio"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "Synth trait + rustysynth backend + sequencer"
+description = "Synth trait + rustysynth backend + realtime player"
+
+[dependencies]
+cpal = "0.15"
+rusty-core = { path = "../rusty-core" }
+rustysynth = "1"

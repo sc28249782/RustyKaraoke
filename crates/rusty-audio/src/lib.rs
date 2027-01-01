@@ -1,1 +1,3 @@
-// placeholder — M1 fills rusty-core
+pub mod player;
+pub mod sequencer;
+pub mod synth;
