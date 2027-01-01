@@ -1,0 +1,10 @@
+[package]
+name = "qtbridge_spike"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+qtbridge = { version = "*", features = ["linkme"] }
+
+[profile.dev]
+opt-level = 1
