@@ -34,3 +34,17 @@ best fidelity export audio via Windows-native players instead.
 Songs: NCN (Songs/{Song,Cursor,Lyrics} with .mid + .cur + .lyr in TIS-620),
 embedded-lyric .mid/.kar. Song database is SQLite, schema-compatible with
 HandyKaraoke's Database.db3.
+
+## GUI (M4)
+
+`cargo run -p rusty-ui --bin rusty-karaoke` (from the directory holding
+`rusty-karaoke.json`) opens the karaoke window: Thai song browser with search
+over the SQLite database, click a song to play (soundfont from
+`soundfont_path`), transport controls (play/pause, ±5 s seek, bpm ±5,
+transpose ±), and a Thai/English lyric canvas with per-character progressive
+highlight synced to the audio sample clock. Built on eframe/egui 0.38 (glow)
++ cosmic-text 0.19; bundled fonts Kanit/Sarabun (OFL, see
+crates/rusty-ui/assets/fonts/NOTICE.md).
+
+Build a fresh song database from an NCN tree:
+`cargo run -p rusty-core --bin rebuild-ncn <Database.db3> <NCN root> <KAR root>`
