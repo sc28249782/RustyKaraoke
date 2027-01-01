@@ -11,6 +11,7 @@ fn config_round_trip() {
         database_path: Path::new("/tmp/some/Data.db3").into(),
         ncn_path: Path::new("Songs/NCN").into(),
         kar_path: Path::new("Songs/KAR").into(),
+        soundfont_path: Path::new("").into(),
     };
     c.save(&p).expect("save");
     let loaded = Config::load(&p).expect("load");
