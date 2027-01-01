@@ -1,1 +1,4 @@
-// placeholder — M1 fills rusty-core
+pub mod app;
+pub mod playback;
+pub mod lyric_canvas;
+

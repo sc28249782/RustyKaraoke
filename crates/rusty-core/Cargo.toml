@@ -9,3 +9,6 @@ description = "Oracle-verified karaoke core: MIDI parsing, lyric timing, song da
 base64 = "0.22"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
+[[bin]]
+name = "rebuild-ncn"
+path = "src/bin/rebuild-ncn.rs"

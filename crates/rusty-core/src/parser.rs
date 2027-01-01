@@ -16,6 +16,10 @@
 use crate::types::{DivisionType, EventType, MetaType, MidiError, MidiEvent};
 use std::path::Path;
 
+/// Clone: needed once per bpm_speed change (UI recompute of the lyric map —
+/// review I3); the reviewer's M2 concern (unnecessary per-rebuild clone) does
+/// not apply here — the clone happens on explicit user tempo changes only.
+#[derive(Clone)]
 pub struct MidiFile {
     format_type: i32,
     number_of_tracks: i32,
