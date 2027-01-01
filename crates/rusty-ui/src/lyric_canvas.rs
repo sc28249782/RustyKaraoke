@@ -13,6 +13,7 @@ use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions};
 const FONT_KANIT: &[u8] = include_bytes!("../assets/fonts/Kanit-Regular.ttf");
 
 const INK_DIM: Color32 = Color32::from_rgb(150, 158, 175);
+const INK_BASE: Color32 = Color32::from_rgb(232, 234, 242); // ข้อความปกติยังไม่ร้อง
 const INK_SUNG: Color32 = Color32::from_rgb(255, 214, 90); // สีทองแบบคาราโอเกะ
 const GLOW: Color32 = Color32::from_rgba_premultiplied(255, 200, 40, 90);
 
@@ -42,7 +43,7 @@ pub fn syllable_rect(line_rect: Rect, span_px: f32, n: usize, index: usize) -> R
 pub struct LyricCanvas {
     font_system: cosmic_text::FontSystem,
     swash: SwashCache,
-    texture: Option<(String, TextureHandle)>, // cached per line text
+    texture: Option<((String, Color32), TextureHandle)>, // cached per (text, ink)
 }
 
 /// Draw input for one update: the whole lyric view + current cursor.
@@ -109,10 +110,10 @@ impl LyricCanvas {
 
         let line_h = rect.height() / 3.0;
         let rows = [
-            (active_line, INK_SUNG, sweep, true),
-            (active_line + 1, INK_DIM, 1.0, false),
+            (active_line, sweep, true),
+            (active_line + 1, 0.0, false),
         ];
-        for (row, (li, ink, sweep_frac, is_active)) in rows.iter().enumerate() {
+        for (row, (li, sweep_frac, is_active)) in rows.iter().enumerate() {
             let Some(text) = view.lines_text.get(*li) else {
                 continue;
             };
@@ -123,22 +124,33 @@ impl LyricCanvas {
                 egui::pos2(rect.left() + 16.0, rect.top() + row as f32 * line_h * 1.3),
                 egui::vec2(rect.width() - 32.0, line_h),
             );
-            // Glow behind the sung part of the active line only.
+            // Karaoke style: the FULL line is always readable in the base ink;
+            // the sung prefix is re-painted on top in the highlight ink (the
+            // old UV-crop hid the unsung text entirely — owner feedback).
+            let base_ink = if *is_active { INK_BASE } else { INK_DIM };
+            let tex = self.raster_line(painter, text, line_rect.size(), base_ink);
+            painter.image(
+                tex.id(),
+                line_rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
             if *is_active && *sweep_frac > 0.0 {
+                // Glow behind the sung part, then the gold sung prefix.
                 let glow_rect = egui::Rect::from_min_size(
                     line_rect.min,
                     egui::vec2(line_rect.width() * *sweep_frac, line_rect.height()),
                 );
                 painter.rect_filled(glow_rect, 8.0, GLOW);
+                let tex_hi = self.raster_line(painter, text, line_rect.size(), INK_SUNG);
+                painter.image(
+                    tex_hi.id(),
+                    line_rect,
+                    // UV window: the sung prefix of this line (0..sweep)
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(*sweep_frac, 1.0)),
+                    Color32::WHITE,
+                );
             }
-            let tex = self.raster_line(painter, text, line_rect.size(), *ink);
-            painter.image(
-                tex.id(),
-                line_rect,
-                // UV window: the sung prefix of this line (0..sweep)
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(*sweep_frac, 1.0)),
-                Color32::WHITE,
-            );
         }
         let _ = (active_pos_in_line, n_in_line);
     }
@@ -153,8 +165,8 @@ impl LyricCanvas {
         ink: Color32,
     ) -> TextureHandle {
         let scale = 2.0f32;
-        if let Some((k, t)) = self.texture.as_ref().filter(|(k, _)| k == text) {
-            let _ = k;
+        let key = (text.to_string(), ink);
+        if let Some(t) = self.texture.as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t) {
             return t.clone();
         }
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(34.0, 44.0));
@@ -162,7 +174,10 @@ impl LyricCanvas {
         buffer.set_text(
             text,
             &Attrs::new().family(Family::Name("Kanit")),
-            Shaping::Basic,
+            // Thai needs Advanced shaping (harfrust GPOS mark
+            // stacking) — Basic mispositions สระ/วรรณยุกต์
+            // (owner-confirmed defect).
+            Shaping::Advanced,
             Some(Align::Left),
         );
         buffer.shape_until_scroll(&mut self.font_system, true);
@@ -175,9 +190,70 @@ impl LyricCanvas {
             ink,
         );
         let t = painter.ctx().load_texture("lyric_line", img, TextureOptions::LINEAR);
-        self.texture = Some((text.to_string(), t.clone()));
+        self.texture = Some((key, t.clone()));
         t
     }
+}
+
+/// Test-visible diagnostics: per-glyph swash rasterization stats.
+#[doc(hidden)]
+pub fn raster_stats_for_probe(
+    text: &str,
+    shaping: Shaping,
+) -> Vec<(usize, i32, i32, u32, u32)> {
+    use cosmic_text::SwashContent;
+    let mut font_system = cosmic_text::FontSystem::new();
+    font_system
+        .db_mut()
+        .load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(
+            FONT_KANIT.to_vec(),
+        )));
+    let mut swash = SwashCache::new();
+    let mut buffer = Buffer::new(&mut font_system, Metrics::new(34.0, 44.0));
+    buffer.set_size(Some(400.0), Some(68.0));
+    buffer.set_text(
+        text,
+        &Attrs::new().family(Family::Name("Kanit")),
+        shaping,
+        Some(Align::Left),
+    );
+    buffer.shape_until_scroll(&mut font_system, true);
+    let mut out = Vec::new();
+    for run in buffer.layout_runs() {
+        for glyph in run.glyphs.iter() {
+            let phys = glyph.physical((4.0, 44.0), 1.0);
+            match swash.get_image_uncached(&mut font_system, phys.cache_key) {
+                Some(g) => {
+                    let stride_ok = match g.content {
+                        SwashContent::Mask => true,
+                        SwashContent::SubpixelMask | SwashContent::Color => true,
+                    };
+                    out.push((
+                        stride_ok as usize,
+                        phys.x + g.placement.left,
+                        phys.y + g.placement.top,
+                        g.placement.width,
+                        g.placement.height,
+                    ));
+                }
+                None => out.push((0, phys.x, phys.y, 0, 0)),
+            }
+        }
+    }
+    out
+}
+
+/// Test-visible wrapper (same raster path as raster_line).
+#[doc(hidden)]
+pub fn paint_swash_line_for_probe(
+    buffer: &mut Buffer,
+    font_system: &mut cosmic_text::FontSystem,
+    swash: &mut SwashCache,
+    size: egui::Vec2,
+    scale: f32,
+    ink: Color32,
+) -> ColorImage {
+    paint_swash_line(buffer, font_system, swash, size, scale, ink)
 }
 
 /// Rasterizes an already-shaped buffer into a ColorImage (glyph alpha →
@@ -203,8 +279,11 @@ fn paint_swash_line(
                 Some(g) => g,
                 None => continue,
             };
+            // swash placement: `top` runs DOWNWARD from the bitmap top to the
+            // baseline, so the bitmap top = baseline_y − top. Adding it drew
+            // every glyph below the texture bottom (owner saw no lyric text).
             let gx = (phys.x + g.placement.left) as f32 * scale;
-            let gy = (glyph_y + g.placement.top as f32) * scale;
+            let gy = (glyph_y - g.placement.top as f32) * scale;
             let gw = g.placement.width as usize;
             let gh = g.placement.height as usize;
             if gw == 0 || gh == 0 {

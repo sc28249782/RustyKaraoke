@@ -105,11 +105,19 @@ fn split_display_lines(lyrics: &str) -> Vec<String> {
 
 /// Drains commands, optionally renders (tests), refreshes the snapshot.
 /// One call = one pump cycle (prod loops it every ~50 ms).
-pub fn pump(input: PumpInput) {
+/// Returns true when the channel is disconnected (thread must exit).
+///
+/// NOTE: the thread loop must NOT peek `rx` itself — a `try_recv()` alive
+/// check consumed and silently discarded the queued `Play` command every
+/// cycle (owner test: playing stayed false, cmds=0). Disconnect detection
+/// lives here, after the full drain.
+pub fn pump(input: PumpInput) -> bool {
     let mut bpm_dirty = false;
     let mut audio_error: Option<String> = None;
+    let mut cmd_count = 0usize;
     if let Ok(mut player) = input.player.try_lock() {
         while let Ok(cmd) = input.rx.try_recv() {
+            cmd_count += 1;
             match cmd {
                 Command::LoadSong(ls) => {
                     let rate = player.sample_rate();
@@ -138,6 +146,14 @@ pub fn pump(input: PumpInput) {
             player.render_block(&mut l, &mut r);
         }
         let mut snap = input.snapshot.write().unwrap();
+        if std::env::var("RUSTYKARAOKE_TRACE").is_ok() {
+            eprintln!(
+                "[trace] pump: playing={} cursor={:.2} total={:.2} cmds={cmd_count}",
+                player.is_playing(),
+                player.cursor_seconds(),
+                player.total_seconds()
+            );
+        }
         snap.playing = player.is_playing();
         snap.cursor_seconds = player.cursor_seconds();
         snap.total_seconds = player.total_seconds();
@@ -151,7 +167,14 @@ pub fn pump(input: PumpInput) {
         if let Some(e) = audio_error {
             snap.audio_error = Some(e);
         }
+    } else if std::env::var("RUSTYKARAOKE_TRACE").is_ok() {
+        eprintln!("[trace] pump: try_lock FAILED (callback holds the mutex?)");
     }
+    // Disconnect check AFTER the full drain: Empty = alive, Disconnected = exit.
+    let disconnected = matches!(
+        input.rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
     if bpm_dirty {
         // Re-lock separately: recompute needs the (possibly swapped) MidiFile.
         if let Ok(player) = input.player.try_lock() {
@@ -165,6 +188,7 @@ pub fn pump(input: PumpInput) {
         }
         let _ = bpm_dirty;
     }
+    disconnected
 }
 
 /// Prod wiring: builds the synth via `factory(rate)` from M3's `pick_output()`,
@@ -175,8 +199,12 @@ pub fn spawn(
     first: LoadedSong,
     factory: SynthFactory,
 ) -> Result<(std::sync::mpsc::Sender<Command>, Arc<RwLock<PlaybackSnapshot>>), String> {
+    eprintln!("[trace] spawn enter");
     let (device, cfg, rate) = rusty_audio::player::pick_output()?;
+    eprintln!("[trace] picked rate={rate}");
+    eprintln!("[trace] building synth (SF2 load)");
     let synth = factory(rate)?;
+    eprintln!("[trace] synth built");
     let lyrics = first.lyrics.clone();
     let cursor_ticks = first.cursor_ticks.clone();
     let title = first.title.clone();
@@ -197,37 +225,41 @@ pub fn spawn(
         rate,
     };
     refresh_lyric_view(&mut snapshot, &first.midi, rate);
+    eprintln!("[trace] player core built, syllables={}", snapshot.syllables.len());
     let player = Arc::new(Mutex::new(PlayerCore::new(synth, first.midi, rate, 0)));
     let snapshot = Arc::new(RwLock::new(snapshot));
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let snap_handle = snapshot.clone();
     let player_handle = player.clone();
     std::thread::spawn(move || {
-        // cpal::Stream is !Send — created and kept on this thread.
-        match rusty_audio::player::run_cpal_with_config(player_handle.clone(), device, cfg) {
-            Ok(_stream) => {}
-            Err(e) => {
-                if let Ok(mut snap) = snap_handle.write() {
-                    snap.audio_error = Some(format!("audio stream: {e}"));
+        // cpal::Stream is !Send — created and kept on this thread. The stream
+        // MUST be bound OUTSIDE the match and held for the whole loop:
+        // `Ok(_stream) => {}` drops it at the arm's end and the audio dies
+        // instantly (this was the "no sound" bug).
+        let _stream_keepalive =
+            match rusty_audio::player::run_cpal_with_config(player_handle.clone(), device, cfg) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    if let Ok(mut snap) = snap_handle.write() {
+                        snap.audio_error = Some(format!("audio stream: {e}"));
+                    }
+                    None
                 }
-            }
-        }
+            };
         loop {
             // Exit ONLY when the sender is dropped (app shutdown); songs are
             // swapped via LoadSong, never by dropping the channel (review I2).
-            if matches!(
-                rx.try_recv(),
-                Err(std::sync::mpsc::TryRecvError::Disconnected)
-            ) {
-                break;
-            }
-            pump(PumpInput {
+            // The disconnect check lives INSIDE pump() — an outer try_recv()
+            // here consumed and discarded the queued Play command every cycle.
+            if pump(PumpInput {
                 player: &player_handle,
                 rx: &rx,
                 snapshot: &snap_handle,
                 render_frames: 0,
                 factory: Some(&factory),
-            });
+            }) {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });

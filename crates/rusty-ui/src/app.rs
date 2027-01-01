@@ -122,7 +122,9 @@ impl RustyApp {
 
     /// Starts or switches the playback (review I2/M4 semantics).
     fn start_playback(&mut self, row_index: usize) {
+        eprintln!("[trace] start_playback row={row_index}");
         if self.playing_row == Some(row_index) {
+            eprintln!("[trace] re-click guard hit");
             return; // re-clicking the active row must not restart (review M4)
         }
         let row = &self.rows[row_index];
@@ -159,8 +161,10 @@ impl RustyApp {
             )?) as Box<dyn rusty_audio::synth::Synth>)
         });
 
+        eprintln!("[trace] collected lyrics={} chars cursors={}", lyrics.chars().count(), cursor_ticks.len());
         match &self.playback {
             Some((tx, _)) => {
+                eprintln!("[trace] LoadSong path");
                 // Persistent thread: swap the song, keep the stream (review I2).
                 tx.send(Command::LoadSong(Box::new(LoadedSong {
                     midi,
@@ -174,6 +178,7 @@ impl RustyApp {
                 self.status = format!("playing: {title}");
             }
             None => {
+                eprintln!("[trace] spawn path");
                 match crate::playback::spawn(
                     LoadedSong {
                         midi,
@@ -202,12 +207,94 @@ impl eframe::App for RustyApp {
             ui.heading("RustyKaraoke");
             ui.horizontal(|ui| {
                 ui.label("ค้นหา:");
-                if ui.text_edit_singleline(&mut self.query).changed() {
+                let resp = ui.text_edit_singleline(&mut self.query);
+                if resp.changed() {
                     self.refilter();
                 }
                 ui.label(&self.status);
+                resp
             });
+            // Keyboard navigation from the search box (works headlessly too):
+            // ArrowDown/Up cycles the selection through filtered rows; Enter
+            // starts the selected song (if not already playing it). NOTE:
+            // singleline TextEdit does NOT lose focus on Enter in egui 0.38 —
+            // requiring lost_focus here silently blocked starting (found by
+            // owner test); key_pressed alone sees the event (like ArrowDown).
+            let enter_in_search = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let nav = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::ArrowUp),
+                )
+            });
+            if (nav.0 || nav.1) && !self.filtered.is_empty() {
+                let cur = self.selected;
+                let pos = cur
+                    .and_then(|c| self.filtered.iter().position(|&f| f == c))
+                    .unwrap_or(0);
+                let new_pos = if nav.0 {
+                    (pos + 1).min(self.filtered.len() - 1)
+                } else {
+                    pos.saturating_sub(1)
+                };
+                self.selected = Some(self.filtered[new_pos]);
+            }
+            if enter_in_search {
+                if let Some(s) = self.selected {
+                    if self.playing_row != Some(s) {
+                        self.start_playback(s);
+                    }
+                }
+            }
             ui.separator();
+
+            // Transport controls at the TOP (owner feedback: they were pushed
+            // below the 95k list and never seen).
+            if let Some((tx, snapshot)) = &self.playback {
+                let snap = snapshot.read().unwrap();
+                let (playing, cur, total, bpm_speed, transpose) = (
+                    snap.playing,
+                    snap.cursor_seconds,
+                    snap.total_seconds,
+                    snap.bpm_speed,
+                    snap.transpose,
+                );
+                drop(snap);
+                ui.horizontal(|ui| {
+                    if ui.button(if playing { "⏸ พัก" } else { "▶ เล่น" }).clicked() {
+                        if playing {
+                            tx.send(Command::Pause).ok();
+                        } else {
+                            tx.send(Command::Play).ok();
+                        }
+                    }
+                    if ui.button("-5s").clicked() {
+                        tx.send(Command::SeekMs(-5_000)).ok();
+                    }
+                    if ui.button("+5s").clicked() {
+                        tx.send(Command::SeekMs(5_000)).ok();
+                    }
+                    if ui.button("bpm-").clicked() {
+                        tx.send(Command::SetBpmSpeed(bpm_speed - 5)).ok();
+                    }
+                    if ui.button("bpm+").clicked() {
+                        tx.send(Command::SetBpmSpeed(bpm_speed + 5)).ok();
+                    }
+                    if ui.button("ทรานสโพส -").clicked() {
+                        tx.send(Command::SetTranspose(transpose - 1)).ok();
+                    }
+                    if ui.button("ทรานสโพส +").clicked() {
+                        tx.send(Command::SetTranspose(transpose + 1)).ok();
+                    }
+                    if ui.button("ปิดเพลง").clicked() {
+                        tx.send(Command::Pause).ok();
+                        tx.send(Command::SeekMs(0)).ok();
+                        self.playing_row = None;
+                    }
+                    ui.label(format!("{:.1} / {:.1} s · bpm{bpm_speed:+}", cur, total));
+                });
+                ui.separator();
+            }
 
             // Lyric canvas — always visible; empty when nothing loaded
             // (Review Focus 4: empty/instrumental must not panic).
@@ -264,18 +351,11 @@ impl eframe::App for RustyApp {
                         format!("{} — {}", r.name, r.artist)
                     };
                     let resp = ui.selectable_label(self.selected == Some(i), label);
-                    if resp.double_clicked() {
-                        clicked = Some(i); // double-click starts (review M4)
-                    } else if resp.clicked() && self.selected != Some(i) {
-                        self.selected = Some(i); // single click selects only
-                    }
-                }
-                // Enter starts the selected song (review M4).
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    if let Some(s) = self.selected {
-                        if self.playing_row != Some(s) {
-                            clicked = Some(s);
-                        }
+                    // คลิกเดียว = เลือก + เล่นทันที (UX คาราโอเกะ; double-click
+                    // บน list ที่ scroll อัตโนมัติ flaky — owner feedback)
+                    // re-click guard อยู่ใน start_playback (playing_row)
+                    if resp.clicked() {
+                        clicked = Some(i);
                     }
                 }
                 clicked
@@ -283,53 +363,6 @@ impl eframe::App for RustyApp {
             if let Some(i) = panel.inner {
                 self.selected = Some(i);
                 self.start_playback(i);
-            }
-
-            // Transport controls while a song is loaded
-            if let Some((tx, snapshot)) = &self.playback {
-                ui.separator();
-                let snap = snapshot.read().unwrap();
-                let (playing, cur, total, bpm_speed, transpose) = (
-                    snap.playing,
-                    snap.cursor_seconds,
-                    snap.total_seconds,
-                    snap.bpm_speed,
-                    snap.transpose,
-                );
-                drop(snap);
-                ui.horizontal(|ui| {
-                    if ui.button(if playing { "⏸ พัก" } else { "▶ เล่น" }).clicked() {
-                        if playing {
-                            tx.send(Command::Pause).ok();
-                        } else {
-                            tx.send(Command::Play).ok();
-                        }
-                    }
-                    if ui.button("-5s").clicked() {
-                        tx.send(Command::SeekMs(-5_000)).ok();
-                    }
-                    if ui.button("+5s").clicked() {
-                        tx.send(Command::SeekMs(5_000)).ok();
-                    }
-                    if ui.button("bpm-").clicked() {
-                        tx.send(Command::SetBpmSpeed(bpm_speed - 5)).ok();
-                    }
-                    if ui.button("bpm+").clicked() {
-                        tx.send(Command::SetBpmSpeed(bpm_speed + 5)).ok();
-                    }
-                    if ui.button("ทรานสโพส -").clicked() {
-                        tx.send(Command::SetTranspose(transpose - 1)).ok();
-                    }
-                    if ui.button("ทรานสโพส +").clicked() {
-                        tx.send(Command::SetTranspose(transpose + 1)).ok();
-                    }
-                    if ui.button("ปิดเพลง").clicked() {
-                        tx.send(Command::Pause).ok();
-                        tx.send(Command::SeekMs(0)).ok();
-                        self.playing_row = None;
-                    }
-                });
-                ui.label(format!("{:.1} / {:.1} s · bpm{bpm_speed:+}", cur, total));
             }
         });
     }
