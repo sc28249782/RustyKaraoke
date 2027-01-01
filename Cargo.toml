@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["crates/rusty-core", "crates/rusty-audio", "crates/rusty-ui"]
+members = ["crates/rusty-core", "crates/rusty-audio", "crates/rusty-ui", "crates/rusty-ui-qml"]

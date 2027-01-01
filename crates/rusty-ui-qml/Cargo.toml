@@ -1,0 +1,15 @@
+[package]
+name = "rusty_ui_qml"
+version = "0.1.0"
+edition = "2021"
+description = "M5: Qt Quick GUI (qtbridge-rust) over the rusty-karaoke backend"
+
+[dependencies]
+qtbridge = { version = "*", features = ["linkme"] }
+rusty-core = { path = "../rusty-core" }
+rusty-audio = { path = "../rusty-audio" }
+rusty-ui = { path = "../rusty-ui" }
+
+[[bin]]
+name = "rusty-karaoke-qml"
+path = "src/main.rs"
