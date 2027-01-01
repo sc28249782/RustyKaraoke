@@ -53,6 +53,23 @@ fn seek_lands_within_one_sample_and_cuts_sounding_notes() {
 }
 
 #[test]
+fn bpm_speed_clamps_before_tempo_hits_zero() {
+    let mut p = core();
+    p.apply(&Command::Play);
+    p.apply(&Command::SetBpmSpeed(-125)); // 120 - 125 < 0 → must clamp (review I1)
+    assert!(
+        p.bpm_speed() + 120 > 0,
+        "clamped speed must keep the default tempo positive: {}",
+        p.bpm_speed()
+    );
+    // Rendering past the clamped schedule must never panic (non-monotonic
+    // schedule used to underflow (at - pos) here).
+    for _ in 0..20 {
+        p.render_block(&mut vec![0.0f32; 4800], &mut vec![0.0f32; 4800]);
+    }
+}
+
+#[test]
 fn bpm_change_keeps_current_time_continuous() {
     let mut p = core();
     p.apply(&Command::Play);

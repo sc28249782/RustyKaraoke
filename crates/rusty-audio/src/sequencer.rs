@@ -77,8 +77,9 @@ impl Sequencer {
                 .round() as u64;
             schedule.push(Scheduled { sample, kind });
         }
-        // Parser already stable-sorted by tick; sorting by (sample, index)
-        // keeps that order within equal times.
+        // The schedule is non-decreasing because the parser is tick-stable and
+        // time_from_tick is monotonic for positive tempi (PlayerCore clamps
+        // bpm_speed so every effective tempo stays > 0 — review finding I1).
         Sequencer {
             schedule,
             sample_rate,
@@ -160,11 +161,8 @@ impl Sequencer {
     /// mute (skipped events are consumed silently; the CALLER decides whether
     /// a mute engage also kills sounding notes — see PlayerCore). Advances the
     /// cursor to `i + 1`.
-    pub fn dispatch(&mut self, i: usize, _sample: u64, synth: &mut dyn Synth) {
-        let (sample, kind) = {
-            let s = &self.schedule[i];
-            (s.sample, s.kind)
-        };
+    pub fn dispatch(&mut self, i: usize, synth: &mut dyn Synth) {
+        let kind = self.schedule[i].kind;
         let channel = match kind {
             EventKind::NoteOn { channel, .. }
             | EventKind::NoteOff { channel, .. }
@@ -191,7 +189,6 @@ impl Sequencer {
             EventKind::PitchBend { value, .. } => synth.pitch_bend(channel, value),
         }
         self.next = i + 1;
-        let _ = sample;
     }
 }
 

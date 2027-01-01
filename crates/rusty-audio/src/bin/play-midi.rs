@@ -93,6 +93,7 @@ fn main() {
 
     // Keep the stream alive; interactive command loop on stdin.
     let stdin = std::io::stdin();
+    let mut quit = false;
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let line = line.trim();
@@ -103,7 +104,10 @@ fn main() {
             "-" => Some(Command::SetBpmSpeed(player.lock().unwrap().bpm_speed() - 5)),
             "t" => Some(Command::SetTranspose(player.lock().unwrap().transpose() + 1)),
             "T" => Some(Command::SetTranspose(player.lock().unwrap().transpose() - 1)),
-            "q" | "quit" => break,
+            "q" | "quit" => {
+                quit = true;
+                break;
+            }
             s if s.starts_with('m') => {
                 let ch: u8 = s[1..].trim().parse().unwrap_or(u8::MAX);
                 if ch < 16 {
@@ -139,8 +143,24 @@ fn main() {
         }
         if player.lock().unwrap().finished() {
             println!("done");
+            quit = true;
             break;
         }
+    }
+    // stdin EOF (e.g. a background spawn with no console): keep playing to
+    // completion instead of cutting the song off, reporting position once a
+    // second (plan Task 5 interface).
+    if !quit {
+        let mut last_reported = 0.0f64;
+        while !player.lock().unwrap().finished() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let p = player.lock().unwrap();
+            if p.cursor_seconds() - last_reported >= 1.0 {
+                println!("position: {:.1}s / {:.1}s", p.cursor_seconds(), p.total_seconds());
+                last_reported = p.cursor_seconds();
+            }
+        }
+        println!("done");
     }
     // Skip the cpal Stream drop: it hangs on WSLg teardown; process exit
     // closes the audio connection cleanly instead.

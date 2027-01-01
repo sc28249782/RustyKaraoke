@@ -58,9 +58,23 @@ impl PlayerCore {
                 self.sequencer.rewind_to_sample(self.cursor);
             }
             Command::SetBpmSpeed(speed) => {
+                // Clamp so every effective tempo stays positive: a non-positive
+                // tempo makes time_from_tick non-monotonic and would corrupt
+                // the schedule (reviewer finding I1 — the oracle-pinned
+                // time.rs math itself must not be touched).
+                let mut min_bpm = 120.0 + *speed as f32;
+                for e in self.midi.tempo_events() {
+                    min_bpm = min_bpm.min(e.bpm() + *speed as f32);
+                }
+                let speed = if min_bpm <= 0.0 {
+                    let slack = min_bpm.abs() as i32 + 1;
+                    speed + slack
+                } else {
+                    *speed
+                };
                 // Rebuild the schedule keeping the current TIME (not tick).
                 let t = self.cursor as f64 / self.sample_rate as f64;
-                self.sequencer = Sequencer::new(&self.midi.clone(), *speed, self.sample_rate);
+                self.sequencer = Sequencer::new(&self.midi, speed, self.sample_rate);
                 self.sequencer.rewind_to_sample((t * self.sample_rate as f64).round() as u64);
                 // stop anything sounding: tempo jump leaves tails wrong
                 for ch in 0..16u8 {
@@ -80,6 +94,7 @@ impl PlayerCore {
     /// Renders one block; dispatches due events at their exact sample offsets.
     /// Returns the cursor after this block. Paused → silence, cursor held.
     pub fn render_block(&mut self, left: &mut [f32], right: &mut [f32]) -> u64 {
+        debug_assert_eq!(left.len(), right.len(), "render_block needs equal planar buffers");
         if !self.playing {
             left.fill(0.0);
             right.fill(0.0);
@@ -102,7 +117,7 @@ impl PlayerCore {
                 );
                 pos += offset as u64;
             }
-            self.sequencer.dispatch(i, at, self.synth.as_mut());
+            self.sequencer.dispatch(i, self.synth.as_mut());
         }
         let buf_pos = (pos - self.cursor) as usize;
         self.synth.render(&mut left[buf_pos..], &mut right[buf_pos..]);

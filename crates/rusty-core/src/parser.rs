@@ -16,7 +16,6 @@
 use crate::types::{DivisionType, EventType, MetaType, MidiError, MidiEvent};
 use std::path::Path;
 
-#[derive(Clone)]
 pub struct MidiFile {
     format_type: i32,
     number_of_tracks: i32,

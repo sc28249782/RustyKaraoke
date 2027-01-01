@@ -23,10 +23,6 @@ fn drum_fixture() -> rusty_core::MidiFile {
     data.extend_from_slice(&6u32.to_be_bytes());
     data.extend_from_slice(&[0, 0, 0, 1, 0, 96]);
     // MTrk: tempo 120, note_on ch0 @96, note_on ch9 @192, EOT
-    let mut t = Vec::new();
-    t.extend_from_slice(&[0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20]); // 500000 µs
-    t.extend_from_slice(&[0x90, 96, 0, 0x00]); // delta 0? no: delta 96 first
-    // rebuild properly below
     let mut t2: Vec<u8> = Vec::new();
     t2.extend_from_slice(&[0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20]); // delta 0, tempo
     t2.extend_from_slice(&[0x60, 0x90, 60, 100]); // delta 96, ch0 note 60
@@ -44,7 +40,6 @@ fn drum_fixture() -> rusty_core::MidiFile {
 /// Drives Sequencer like the player loop: dispatch due events at exact
 /// offsets, rendering gaps on the mock. Returns rendered sample count so far.
 fn run_until(mut seq: Sequencer, synth: &mut MockSynth, stop_sample: u64) {
-
     let mut cursor = 0u64;
     loop {
         match seq.next_event_index() {
@@ -58,7 +53,7 @@ fn run_until(mut seq: Sequencer, synth: &mut MockSynth, stop_sample: u64) {
                     synth.render(&mut vec![0.0f32; n], &mut vec![0.0f32; n]);
                     cursor = at;
                 }
-                seq.dispatch(i, at, synth);
+                seq.dispatch(i, synth);
             }
             None => break,
         }
@@ -108,8 +103,8 @@ fn transpose_change_applies_to_later_events_only() {
     let mut synth = MockSynth::new();
     // dispatch the first note (transpose 0)…
     let i0 = seq.next_event_index().unwrap();
-    let (at0, _) = seq.event(i0);
-    seq.dispatch(i0, at0, &mut synth);
+    seq.event(i0);
+    seq.dispatch(i0, &mut synth);
     // …then raise transpose and dispatch the rest
     seq.set_transpose(-2);
     loop {
@@ -119,7 +114,7 @@ fn transpose_change_applies_to_later_events_only() {
                 if at >= 120_000 {
                     break;
                 }
-                seq.dispatch(i, at, &mut synth);
+                seq.dispatch(i, &mut synth);
             }
             None => break,
         }
@@ -135,8 +130,8 @@ fn mute_skips_future_events_and_kills_sounding_ones() {
     let mut synth = MockSynth::new();
     // mute AFTER the first note sounds
     let i0 = seq.next_event_index().unwrap();
-    let (at0, _) = seq.event(i0);
-    seq.dispatch(i0, at0, &mut synth);
+    seq.event(i0);
+    seq.dispatch(i0, &mut synth);
     seq.set_channel_mute(0, true);
     loop {
         match seq.next_event_index() {
@@ -145,7 +140,7 @@ fn mute_skips_future_events_and_kills_sounding_ones() {
                 if at >= 30_000 {
                     break;
                 }
-                seq.dispatch(i, at, &mut synth);
+                seq.dispatch(i, &mut synth);
             }
             None => break,
         }

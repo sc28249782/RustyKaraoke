@@ -26,8 +26,8 @@ soundfont (HandyKaraoke's or a free one, e.g. TimGM6mb.sf2).
 
 Audio on WSLg: the output prefers the ALSA `pulse` PCM at 44.1 kHz (the RDP
 sink's native rate — resampling at the wrong rate glitches) with a fixed
-200 ms callback buffer; `RUSTYKARAOKE_BUFFER_MS=<ms>` overrides the buffer
-size (1000 = maximum smoothness, higher latency). Known platform limits:
+1000 ms callback buffer; `RUSTYKARAOKE_BUFFER_MS=<ms>` overrides the buffer
+size (lower = lower latency, more underrun-prone). Known platform limits:
 realtime audio through WSLg's RDP bridge can still glitch (wslg#684); for
 best fidelity export audio via Windows-native players instead.
 
