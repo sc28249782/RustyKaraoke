@@ -10,6 +10,8 @@ pub struct Config {
     pub database_path: PathBuf,
     pub ncn_path: PathBuf,
     pub kar_path: PathBuf,
+    /// SF2 soundfont for playback (M4; empty = set via UI later).
+    pub soundfont_path: PathBuf,
 }
 
 impl Config {
@@ -18,6 +20,7 @@ impl Config {
             database_path: PathBuf::from("Data/Database.db3"),
             ncn_path: PathBuf::from("Songs/NCN"),
             kar_path: PathBuf::from("Songs/KAR"),
+            soundfont_path: PathBuf::new(),
         }
     }
 
@@ -39,6 +42,7 @@ impl Config {
             database_path: get("database_path"),
             ncn_path: get("ncn_path"),
             kar_path: get("kar_path"),
+            soundfont_path: get("soundfont_path"),
         })
     }
 
@@ -47,6 +51,7 @@ impl Config {
             "database_path": self.database_path.to_string_lossy(),
             "ncn_path": self.ncn_path.to_string_lossy(),
             "kar_path": self.kar_path.to_string_lossy(),
+            "soundfont_path": self.soundfont_path.to_string_lossy(),
         });
         std::fs::write(path, serde_json::to_string_pretty(&v).unwrap())
             .map_err(|e| format!("write {}: {e}", path.display()))
@@ -56,6 +61,7 @@ impl Config {
         match k {
             "database_path" => self.database_path.clone(),
             "ncn_path" => self.ncn_path.clone(),
+            "soundfont_path" => self.soundfont_path.clone(),
             _ => self.kar_path.clone(),
         }
     }

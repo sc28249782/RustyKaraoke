@@ -12,5 +12,6 @@ pub mod songdb;
 pub mod time;
 pub mod types;
 
+pub use config::Config;
 pub use parser::{first_bpm, read_midi, MidiFile};
 pub use types::{DivisionType, EventType, MetaType, MidiError, MidiEvent};

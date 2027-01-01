@@ -3,3 +3,4 @@ target/
 oracle/midi_harness
 oracle/song_harness
 oracle/moc_*.cpp
+Data/
