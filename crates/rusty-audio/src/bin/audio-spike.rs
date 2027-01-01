@@ -69,7 +69,13 @@ fn main() {
         })
         .expect("at least one stereo output config");
     let target = cpal::SampleRate(48_000.min(supported.max_sample_rate().0).max(supported.min_sample_rate().0));
-    let config: cpal::StreamConfig = supported.with_sample_rate(target).config();
+    let mut config: cpal::StreamConfig = supported.with_sample_rate(target).config();
+    // RUSTYKARAOKE_BUFFER_MS overrides the callback block size (ms) for tuning.
+    let buffer_ms: u32 = std::env::var("RUSTYKARAOKE_BUFFER_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    config.buffer_size = cpal::BufferSize::Fixed(target.0 / 1000 * buffer_ms.max(20));
     let sample_rate = config.sample_rate.0;
     let channels = config.channels as usize;
     println!("using: {} Hz, {} ch, {:?}", sample_rate, channels, config.buffer_size);

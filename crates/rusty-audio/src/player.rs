@@ -2,7 +2,6 @@
 //! plus a thin cpal wiring (`run_cpal`). The clock is the sample counter —
 //! M4 reads `cursor_seconds()` for lyric sync.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rusty_core::MidiFile;
@@ -94,15 +93,19 @@ impl PlayerCore {
             if at >= end {
                 break;
             }
+            let buf_pos = (pos - self.cursor) as usize;
             let offset = (at - pos) as usize;
             if offset > 0 {
-                self.synth.render(&mut left[..offset], &mut right[..offset]);
+                self.synth.render(
+                    &mut left[buf_pos..buf_pos + offset],
+                    &mut right[buf_pos..buf_pos + offset],
+                );
                 pos += offset as u64;
             }
             self.sequencer.dispatch(i, at, self.synth.as_mut());
         }
-        let remaining = (end - pos) as usize;
-        self.synth.render(&mut left[..remaining], &mut right[..remaining]);
+        let buf_pos = (pos - self.cursor) as usize;
+        self.synth.render(&mut left[buf_pos..], &mut right[buf_pos..]);
         self.cursor = end;
         self.cursor
     }
@@ -145,44 +148,97 @@ impl PlayerCore {
     }
 }
 
-/// The output rate Task 4 chose (spike: 48 kHz stereo); the CLI builds its
-/// PlayerCore with this BEFORE run_cpal so synth and device agree.
-pub fn preferred_output_rate() -> u32 {
-    48_000
-}
-
-/// Thin cpal wiring: default output device, stereo near-48k (spike decision),
-/// callback renders into PlayerCore behind a Mutex. Commands arrive via
-/// `PlayerCore::apply` from any thread.
-pub fn run_cpal(player: Arc<Mutex<PlayerCore>>) -> Result<cpal::Stream, String> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+/// Pick the output device + stream config.
+///
+/// WSLg evidence (M3, loopback measurement): the ALSA `default` device at
+/// 48 kHz glitches — 28 silent gaps ≥30 ms in an 11 s song (PulseAudio
+/// resampling into the 44.1 kHz RDPSink). The original HandyKaraoke/BASS
+/// plays SMOOTHLY on this machine through PulseAudio directly at the RDPSink's
+/// native 44.1 kHz — so prefer the ALSA `pulse` PCM at 44 100 Hz when present,
+/// falling back to the default device otherwise. Fixed 200 ms buffer absorbs
+/// WSLg callback jitter (measured up to ~50 ms). The caller must build its
+/// PlayerCore with the returned rate BEFORE `run_cpal_with_config`.
+pub fn pick_output() -> Result<(cpal::Device, cpal::StreamConfig, u32), String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
 
     let host = cpal::default_host();
-    let device = host
+    let mut device = host
         .default_output_device()
         .ok_or_else(|| "no default output device".to_string())?;
+    let mut rate = 48_000u32;
+    if let Ok(devices) = host.devices() {
+        for d in devices {
+            let name = d.name().unwrap_or_default();
+            if name.eq_ignore_ascii_case("pulse") {
+                device = d;
+                rate = 44_100; // RDPSink native rate — no cross-rate resample
+                break;
+            }
+        }
+    }
     let supported = device
         .supported_output_configs()
         .map_err(|e| e.to_string())?
         .filter(|c| c.channels() == 2)
-        .min_by_key(|c| {
-            c.max_sample_rate()
-                .0
-                .abs_diff(48_000)
-                .min(c.min_sample_rate().0.abs_diff(48_000))
+        .find(|c| c.min_sample_rate().0 <= rate && rate <= c.max_sample_rate().0)
+        .or_else(|| {
+            device
+                .supported_output_configs()
+                .ok()?
+                .find(|c| c.channels() == 2)
         })
         .ok_or_else(|| "no stereo output config".to_string())?;
-    let rate = 48_000u32.clamp(supported.min_sample_rate().0, supported.max_sample_rate().0);
-    let config: cpal::StreamConfig = supported.with_sample_rate(cpal::SampleRate(rate)).config();
+    let rate = rate.clamp(supported.min_sample_rate().0, supported.max_sample_rate().0);
+    let mut config: cpal::StreamConfig = supported.with_sample_rate(cpal::SampleRate(rate)).config();
+    // Fixed 200 ms buffer absorbs WSLg callback jitter (~50 ms measured).
+    // RUSTYKARAOKE_BUFFER_MS overrides (ms per callback block) for tuning.
+    let buffer_ms: u32 = std::env::var("RUSTYKARAOKE_BUFFER_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        // Owner-validated smooth on WSLg at 1000 ms (200 ms glitched only
+        // before the render-anchor fix; 1000 ms re-verified after).
+        .unwrap_or(1000);
+    let frames = rate / 1000 * buffer_ms.max(20);
+    config.buffer_size = cpal::BufferSize::Fixed(frames);
+    Ok((device, config, rate))
+}
 
-    // The device rate must match the synth/sequencer rate: rebuild the player
-    // core lazily on first callback if the caller built it with another rate
-    // — instead, require the caller to have used run_cpal's rate (documented).
+/// Convenience wrapper: `pick_output()` then `run_cpal_with_config`. NOTE the
+/// PlayerCore must already have been built with `pick_output()`'s rate.
+pub fn run_cpal(player: Arc<Mutex<PlayerCore>>) -> Result<cpal::Stream, String> {
+    let (device, config, _) = pick_output()?;
+    run_cpal_with_config(player, device, config)
+}
+
+/// Thin cpal wiring: callback renders into PlayerCore behind a Mutex.
+/// Commands arrive via `PlayerCore::apply` from any thread. The PlayerCore
+/// must have been built with `config.sample_rate` (use `pick_output()` first).
+pub fn run_cpal_with_config(
+    player: Arc<Mutex<PlayerCore>>,
+    device: cpal::Device,
+    config: cpal::StreamConfig,
+) -> Result<cpal::Stream, String> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+
     let err_fn = move |e| eprintln!("cpal stream error: {e}");
+    // Reusable per-callback scratch buffers (cpal output is INTERLEAVED
+    // [L0,R0,L1,R1,…]; render into planar scratch, then de-interleave).
+    let mut scratch_l: Vec<f32> = Vec::new();
+    let mut scratch_r: Vec<f32> = Vec::new();
     let stream = device
         .build_output_stream(
             &config,
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                let channels = config.channels as usize;
+                if channels != 2 {
+                    out.fill(0.0);
+                    return;
+                }
+                let frames = out.len() / 2;
+                scratch_l.clear();
+                scratch_r.clear();
+                scratch_l.resize(frames, 0.0);
+                scratch_r.resize(frames, 0.0);
                 let mut player = match player.try_lock() {
                     Ok(p) => p,
                     Err(_) => {
@@ -190,13 +246,12 @@ pub fn run_cpal(player: Arc<Mutex<PlayerCore>>) -> Result<cpal::Stream, String> 
                         return;
                     }
                 };
-                let channels = config.channels as usize;
-                if channels == 2 {
-                    let half = out.len() / 2;
-                    let (l, r) = out.split_at_mut(half);
-                    player.render_block(l, r);
-                } else {
-                    out.fill(0.0);
+                player.render_block(&mut scratch_l, &mut scratch_r);
+                for (frame, (l, r)) in
+                    out.as_chunks_mut::<2>().0.iter_mut().zip(scratch_l.iter().zip(scratch_r.iter()))
+                {
+                    frame[0] = *l;
+                    frame[1] = *r;
                 }
             },
             err_fn,

@@ -10,7 +10,7 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use rusty_audio::player::{run_cpal, Command, PlayerCore};
+use rusty_audio::player::{pick_output, Command, PlayerCore};
 use rusty_audio::synth::RustySynthBackend;
 
 fn parse_args() -> Result<(PathBuf, Vec<(String, String)>), String> {
@@ -61,7 +61,13 @@ fn main() {
         .filter_map(|(_, v)| v.parse().ok())
         .collect();
 
-    let rate = rusty_audio::player::preferred_output_rate();
+    let (_device, _config, rate) = match pick_output() {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("audio: {e}");
+            std::process::exit(1);
+        }
+    };
     let synth = match RustySynthBackend::new(Path::new(&sf2), rate) {
         Ok(s) => Box::new(s) as Box<dyn rusty_audio::synth::Synth>,
         Err(e) => {
@@ -77,7 +83,7 @@ fn main() {
     player.apply(&Command::Play);
 
     let player = Arc::new(Mutex::new(player));
-    let stream = match run_cpal(player.clone()) {
+    let _stream = match rusty_audio::player::run_cpal(player.clone()) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("audio: {e}");
@@ -111,7 +117,7 @@ fn main() {
                 .trim()
                 .parse::<i64>()
                 .ok()
-                .map(|ms| Command::SeekMs(ms)),
+                .map(Command::SeekMs),
             _ => None,
         };
         if let Some(c) = cmd {
@@ -136,5 +142,7 @@ fn main() {
             break;
         }
     }
-    drop(stream);
+    // Skip the cpal Stream drop: it hangs on WSLg teardown; process exit
+    // closes the audio connection cleanly instead.
+    std::process::exit(0);
 }

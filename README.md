@@ -24,6 +24,13 @@ Playback controls (press Enter after each): space=pause/resume, +/- bpm ±5,
 t/T transpose ±1, m CH mute toggle, s MS seek, q quit. Requires any SF2
 soundfont (HandyKaraoke's or a free one, e.g. TimGM6mb.sf2).
 
+Audio on WSLg: the output prefers the ALSA `pulse` PCM at 44.1 kHz (the RDP
+sink's native rate — resampling at the wrong rate glitches) with a fixed
+200 ms callback buffer; `RUSTYKARAOKE_BUFFER_MS=<ms>` overrides the buffer
+size (1000 = maximum smoothness, higher latency). Known platform limits:
+realtime audio through WSLg's RDP bridge can still glitch (wslg#684); for
+best fidelity export audio via Windows-native players instead.
+
 Songs: NCN (Songs/{Song,Cursor,Lyrics} with .mid + .cur + .lyr in TIS-620),
 embedded-lyric .mid/.kar. Song database is SQLite, schema-compatible with
 HandyKaraoke's Database.db3.
