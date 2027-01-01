@@ -9,7 +9,8 @@ use rusty_core::MidiFile;
 use crate::sequencer::Sequencer;
 use crate::synth::Synth;
 
-#[derive(Debug, Clone, PartialEq)]
+/// UI → player commands. NOT Clone/PartialEq/Debug: `LoadSong` carries a
+/// MidiFile (no Debug on MidiFile — parser internals).
 pub enum Command {
     Play,
     Pause,
@@ -17,6 +18,18 @@ pub enum Command {
     SetBpmSpeed(i32),
     SetTranspose(i32),
     SetChannelMute(u8, bool),
+    /// Swap the whole player to a new song without killing the audio thread
+    /// or the cpal stream (M4 review I2: persistent thread reuse). Boxed:
+    /// LoadedSong is much larger than the other variants (clippy).
+    LoadSong(Box<LoadedSong>),
+}
+
+/// Everything the pump needs to swap the current song.
+pub struct LoadedSong {
+    pub midi: MidiFile,
+    pub title: String,
+    pub lyrics: String,
+    pub cursor_ticks: Vec<i64>,
 }
 
 pub struct PlayerCore {
@@ -88,6 +101,9 @@ impl PlayerCore {
                     self.synth.note_off_all(*ch, false);
                 }
             }
+            // LoadSong is handled by the UI pump (needs a synth factory);
+            // PlayerCore itself never sees it.
+            Command::LoadSong(_) => {}
         }
     }
 
@@ -160,6 +176,23 @@ impl PlayerCore {
 
     pub fn is_muted(&self, channel: u8) -> bool {
         self.sequencer.is_muted(channel)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Read access to the owned MidiFile (UI recompute after bpm swap).
+    pub fn midi_ref(&self) -> &MidiFile {
+        &self.midi
+    }
+
+    /// Swaps the whole core to a new song using the provided synth (built by
+    /// the pump's factory — the old core's synth is dropped with it).
+    /// Auto-pauses; the caller sends Play. Holds the audio lock for the swap
+    /// (one callback may drop out).
+    pub fn swap_song(&mut self, synth: Box<dyn Synth>, midi: MidiFile) {
+        *self = PlayerCore::new(synth, midi, self.sample_rate, self.sequencer.bpm_speed());
     }
 }
 

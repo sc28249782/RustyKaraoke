@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use eframe::egui;
-use rusty_audio::player::Command;
+use rusty_audio::player::{Command, LoadedSong};
 use rusty_core::config::Config;
 use rusty_core::songdb::{SongDb, SongRow};
+use crate::lyric_canvas::{LyricCanvas, LyricView};
 use crate::playback::PlaybackSnapshot;
 
 /// Pure helper (unit-tested): case-insensitive substring filter on name+artist.
@@ -45,8 +46,16 @@ pub struct RustyApp {
     pub query: String,
     pub selected: Option<usize>,
     pub status: String,
-    /// Active playback (Task 5): command channel + shared snapshot.
-    pub playback: Option<(std::sync::mpsc::Sender<Command>, Arc<RwLock<PlaybackSnapshot>>)>,
+    /// Persistent playback (Task 5): ONE thread/stream for the app lifetime;
+    /// songs swap via Command::LoadSong (review I2).
+    pub playback: Option<(
+        std::sync::mpsc::Sender<Command>,
+        Arc<RwLock<PlaybackSnapshot>>,
+    )>,
+    /// Lyric canvas render state (fonts/shaping cached).
+    pub canvas: LyricCanvas,
+    /// The row currently loaded in the player (re-click guard, review M4).
+    pub playing_row: Option<usize>,
 }
 
 impl RustyApp {
@@ -68,6 +77,8 @@ impl RustyApp {
             selected: None,
             status,
             playback: None,
+            canvas: LyricCanvas::new(),
+            playing_row: None,
         };
         app.refilter();
         app
@@ -77,8 +88,43 @@ impl RustyApp {
         self.filtered = filter_songs(&self.rows, &self.query);
     }
 
-    /// Loads the selected song into the playback thread (Task 5).
+    /// Gathers a SongRow's lyrics/cursors the way the original did
+    /// (NCN → .LYR/.CUR pair REQUIRED, review M3; KAR → embedded MIDI lyrics).
+    /// Err(reason) on unusable data — never panics.
+    fn collect_lyric_data(
+        &self,
+        row: &SongRow,
+        mid_path: &std::path::Path,
+        midi: &rusty_core::MidiFile,
+    ) -> Result<(String, Vec<i64>), String> {
+        if row.songtype != "NCN" {
+            return Ok((midi.lyrics().to_string(), midi.lyrics_cursor().to_vec()));
+        }
+        let base = self.config.ncn_path.clone();
+        let lyr = rusty_core::ncn::get_lyr_file_path(mid_path, &base);
+        let cur = rusty_core::ncn::get_cur_file_path(mid_path, &base);
+        if lyr.is_none() || cur.is_none() {
+            let what = match (lyr.is_none(), cur.is_none()) {
+                (true, true) => "Lyrics and Cursor",
+                (true, false) => "Lyrics",
+                (false, true) => "Cursor",
+                (false, false) => unreachable!("guarded above"),
+            };
+            return Err(format!("missing {what} files for {}", mid_path.display()));
+        }
+        let lb = std::fs::read(lyr.unwrap()).map_err(|e| e.to_string())?;
+        let cb = std::fs::read(cur.unwrap()).map_err(|e| e.to_string())?;
+        Ok((
+            rusty_core::ncn::read_lyrics(&lb),
+            rusty_core::ncn::read_cur_file(&cb, midi.resolution() as u32),
+        ))
+    }
+
+    /// Starts or switches the playback (review I2/M4 semantics).
     fn start_playback(&mut self, row_index: usize) {
+        if self.playing_row == Some(row_index) {
+            return; // re-clicking the active row must not restart (review M4)
+        }
         let row = &self.rows[row_index];
         let mid_path = song_mid_path(&self.config, row);
         if !mid_path.exists() {
@@ -92,44 +138,60 @@ impl RustyApp {
                 return;
             }
         };
-        // Lyrics/cursors: NCN → .LYR/.CUR (byte-exact M2 codecs); else embedded.
-        let (lyrics, cursors) = if row.songtype == "NCN" {
-            let base = self.config.ncn_path.clone();
-            let lyr = rusty_core::ncn::get_lyr_file_path(&mid_path, &base)
-                .and_then(|p| std::fs::read(p).ok());
-            let cur = rusty_core::ncn::get_cur_file_path(&mid_path, &base)
-                .and_then(|p| std::fs::read(p).ok());
-            match (lyr, cur) {
-                (Some(lb), Some(cb)) => (
-                    rusty_core::ncn::read_lyrics(&lb),
-                    rusty_core::ncn::read_cur_file(&cb, midi.resolution() as u32),
-                ),
-                _ => (midi.lyrics().to_string(), midi.lyrics_cursor().to_vec()),
+        let (lyrics, cursor_ticks) = match self.collect_lyric_data(row, &mid_path, &midi) {
+            Ok(x) => x,
+            Err(e) => {
+                self.status = e;
+                return;
             }
-        } else {
-            (midi.lyrics().to_string(), midi.lyrics_cursor().to_vec())
         };
-
         let title = row.name.clone();
+
         let sf_path = self.config.soundfont_path.to_string_lossy().into_owned();
-        match crate::playback::spawn(
-            midi,
-            title.clone(),
-            lyrics,
-            cursors,
-            Box::new(move |rate| {
-                Ok(Box::new(rusty_audio::synth::RustySynthBackend::new(
-                    std::path::Path::new(&sf_path),
-                    rate,
-                )?) as Box<dyn rusty_audio::synth::Synth>)
-            }),
-        ) {
-            Ok((tx, snapshot)) => {
+        if sf_path.is_empty() {
+            self.status = "no soundfont configured".into();
+            return;
+        }
+        let factory: crate::playback::SynthFactory = Arc::new(move |rate| {
+            Ok(Box::new(rusty_audio::synth::RustySynthBackend::new(
+                std::path::Path::new(&sf_path),
+                rate,
+            )?) as Box<dyn rusty_audio::synth::Synth>)
+        });
+
+        match &self.playback {
+            Some((tx, _)) => {
+                // Persistent thread: swap the song, keep the stream (review I2).
+                tx.send(Command::LoadSong(Box::new(LoadedSong {
+                    midi,
+                    title: title.clone(),
+                    lyrics,
+                    cursor_ticks,
+                })))
+                .ok();
                 tx.send(Command::Play).ok();
-                self.playback = Some((tx, snapshot));
+                self.playing_row = Some(row_index);
                 self.status = format!("playing: {title}");
             }
-            Err(e) => self.status = format!("playback: {e}"),
+            None => {
+                match crate::playback::spawn(
+                    LoadedSong {
+                        midi,
+                        title: title.clone(),
+                        lyrics,
+                        cursor_ticks,
+                    },
+                    factory,
+                ) {
+                    Ok((tx, snapshot)) => {
+                        tx.send(Command::Play).ok();
+                        self.playback = Some((tx, snapshot));
+                        self.playing_row = Some(row_index);
+                        self.status = format!("playing: {title}");
+                    }
+                    Err(e) => self.status = format!("playback: {e}"),
+                }
+            }
         }
     }
 }
@@ -146,6 +208,37 @@ impl eframe::App for RustyApp {
                 ui.label(&self.status);
             });
             ui.separator();
+
+            // Lyric canvas — always visible; empty when nothing loaded
+            // (Review Focus 4: empty/instrumental must not panic).
+            let canvas_rect = ui.available_rect_before_wrap();
+            let canvas_rect = egui::Rect::from_min_size(
+                canvas_rect.min,
+                egui::vec2(canvas_rect.width(), canvas_rect.height() * 0.45),
+            );
+            {
+                // Clone the Arc out first so `snap` never borrows through
+                // `self` while `self.canvas` is mutably borrowed.
+                let snapshot = self.playback.as_ref().map(|(_, s)| s.clone());
+                if let Some(snapshot) = snapshot {
+                    let snap = snapshot.read().unwrap();
+                    // Surface audio errors in the status line (review I4).
+                    if let Some(e) = &snap.audio_error {
+                        self.status = format!("audio error: {e}");
+                    }
+                    let view = LyricView {
+                        lines_text: &snap.lines_text,
+                        positions: &snap.positions,
+                        syllables: &snap.syllables,
+                        cursor_seconds: snap.cursor_seconds,
+                        rate: snap.rate,
+                    };
+                    let painter = ui.painter_at(canvas_rect);
+                    self.canvas.draw(&painter, canvas_rect, &view);
+                }
+            }
+            ui.allocate_rect(canvas_rect, egui::Sense::hover());
+
             let panel = egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut clicked: Option<usize> = None;
                 for &i in &self.filtered {
@@ -155,8 +248,19 @@ impl eframe::App for RustyApp {
                     } else {
                         format!("{} — {}", r.name, r.artist)
                     };
-                    if ui.selectable_label(self.selected == Some(i), label).clicked() {
-                        clicked = Some(i);
+                    let resp = ui.selectable_label(self.selected == Some(i), label);
+                    if resp.double_clicked() {
+                        clicked = Some(i); // double-click starts (review M4)
+                    } else if resp.clicked() && self.selected != Some(i) {
+                        self.selected = Some(i); // single click selects only
+                    }
+                }
+                // Enter starts the selected song (review M4).
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if let Some(s) = self.selected {
+                        if self.playing_row != Some(s) {
+                            clicked = Some(s);
+                        }
                     }
                 }
                 clicked
@@ -165,7 +269,8 @@ impl eframe::App for RustyApp {
                 self.selected = Some(i);
                 self.start_playback(i);
             }
-            // Transport + lyric canvas while a song is loaded
+
+            // Transport controls while a song is loaded
             if let Some((tx, snapshot)) = &self.playback {
                 ui.separator();
                 let snap = snapshot.read().unwrap();
@@ -202,6 +307,11 @@ impl eframe::App for RustyApp {
                     }
                     if ui.button("ทรานสโพส +").clicked() {
                         tx.send(Command::SetTranspose(transpose + 1)).ok();
+                    }
+                    if ui.button("ปิดเพลง").clicked() {
+                        tx.send(Command::Pause).ok();
+                        tx.send(Command::SeekMs(0)).ok();
+                        self.playing_row = None;
                     }
                 });
                 ui.label(format!("{:.1} / {:.1} s · bpm{bpm_speed:+}", cur, total));

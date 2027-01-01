@@ -126,7 +126,7 @@ fn main() {
         };
         if let Some(c) = cmd {
             let mut p = player.lock().unwrap();
-            if c == Command::Pause {
+            if matches!(c, Command::Pause) {
                 // toggle pause, not just pause
                 let playing = p.is_playing();
                 if playing {
@@ -139,7 +139,7 @@ fn main() {
                 continue;
             }
             p.apply(&c);
-            println!("ok: {c:?} @ {:.2}s", p.cursor_seconds());
+            println!("ok: command applied @ {:.2}s", p.cursor_seconds());
         }
         if player.lock().unwrap().finished() {
             println!("done");

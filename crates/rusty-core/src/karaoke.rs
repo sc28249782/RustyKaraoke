@@ -5,6 +5,9 @@
 //! original "บรรทัดว่าง" fixup). Timing = the cursor ticks through the
 //! oracle-pinned tempo map (time_from_tick), highlight math is ours (not
 //! oracle-gated: plan ruling — the original times against BASS, not us).
+//! Char-counting assumption: QString::length() counts UTF-16 units; our
+//! chars().count() is identical for BMP-only lyrics (all real NCN/KAR data —
+//! astral chars like emoji would be off-by-one, accepted for this scope).
 
 use crate::parser::MidiFile;
 

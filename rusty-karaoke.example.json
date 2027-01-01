@@ -1,0 +1,6 @@
+{
+  "database_path": "Data/Database.db3",
+  "ncn_path": "Songs/NCN",
+  "kar_path": "Songs/KAR",
+  "soundfont_path": "SoundFonts/my-soundfont.sf2"
+}

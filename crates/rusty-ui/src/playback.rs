@@ -1,61 +1,136 @@
-//! M4 Task 5: playback integration — a pump thread owning the command
-//! channel + snapshot refresh. The audio thread renders via M3's cpal wiring;
-//! the pump NEVER holds the PlayerCore lock while rendering (try_lock only),
+//! M4 Task 5: playback integration — ONE persistent thread + cpal stream for
+//! the app lifetime; songs are swapped via `Command::LoadSong` (review I2).
+//! The pump NEVER holds the PlayerCore lock while rendering (try_lock only),
 //! so the audio callback is never starved.
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use rusty_audio::player::{Command, PlayerCore};
+use rusty_audio::player::{Command, LoadedSong, PlayerCore};
 use rusty_audio::synth::Synth;
 use rusty_core::karaoke::{lyric_lines, Syllable};
 use rusty_core::MidiFile;
 
+/// Synth factory: receives the picked output rate, returns a ready synth.
+/// Shared (Arc) so LoadSong swaps can build synths on the pump thread.
+pub type SynthFactory = Arc<dyn Fn(u32) -> Result<Box<dyn Synth>, String> + Send + Sync>;
+
+/// UI-readable state, refreshed by the pump every cycle (~50 ms).
 #[derive(Debug, Clone, Default)]
 pub struct PlaybackSnapshot {
     pub playing: bool,
     pub cursor_seconds: f64,
     pub total_seconds: f64,
     pub title: String,
-    /// Current bpm_speed (for UI ± buttons; player exposes it).
     pub bpm_speed: i32,
-    /// Current transpose (for UI ± buttons; player exposes it).
     pub transpose: i32,
     /// Flattened per-char syllables (rusty-core karaoke map) for LyricCanvas.
     pub syllables: Vec<Syllable>,
+    /// bpm_speed the syllables were computed with (recompute on change — I3).
+    pub syllables_bpm: i32,
+    /// Raw lyric data kept for bpm recompute (review I3).
+    pub lyrics: String,
+    pub cursor_ticks: Vec<i64>,
+    /// Parallel to `syllables`: [line index, char pos in line, chars in line].
+    pub positions: Vec<[usize; 3]>,
+    /// Display line texts (shaped by LyricCanvas).
+    pub lines_text: Vec<String>,
+    /// Audio-stream/factory failure surfaced to the UI (review I4).
+    pub audio_error: Option<String>,
+    /// Output rate the player runs at (for sample↔second math in the UI).
+    pub rate: u32,
 }
-
-/// Synth factory: receives the picked output rate, returns a ready synth.
-pub type SynthFactory =
-    Box<dyn FnOnce(u32) -> Result<Box<dyn Synth>, String> + Send>;
 
 pub struct PumpInput<'a> {
     pub player: &'a Arc<Mutex<PlayerCore>>,
     pub rx: &'a std::sync::mpsc::Receiver<Command>,
     pub snapshot: &'a RwLock<PlaybackSnapshot>,
-    /// Present → syllables are loaded into the snapshot once (empty → filled).
-    pub midi: Option<&'a MidiFile>,
-    /// Sample rate for the karaoke map (pump has no device access in tests).
-    pub rate: u32,
     /// Test hook: frames to render on the PlayerCore directly (prod renders
     /// through the cpal callback; render_frames is 0 there).
     pub render_frames: usize,
+    /// Synth factory for LoadSong swaps (prod: Some; headless tests may pass
+    /// a MockSynth factory).
+    pub factory: Option<&'a SynthFactory>,
+}
+
+/// Builds the syllable map + display rows from the snapshot's raw lyric data.
+fn refresh_lyric_view(snap: &mut PlaybackSnapshot, midi: &MidiFile, rate: u32) {
+    let lines = lyric_lines(&snap.lyrics, &snap.cursor_ticks, midi, rate, snap.syllables_bpm);
+    let mut syllables = Vec::new();
+    let mut positions = Vec::new();
+    for (li, line) in lines.into_iter().enumerate() {
+        let n = line.syllables.len();
+        for (pi, s) in line.syllables.into_iter().enumerate() {
+            syllables.push(s);
+            positions.push([li, pi, n]);
+        }
+    }
+    snap.syllables = syllables;
+    snap.positions = positions;
+    snap.lines_text = split_display_lines(&snap.lyrics);
+}
+
+/// Public seeding (mirrors spawn's initial view computation; used by tests).
+pub fn seed_lyric_view(snap: &mut PlaybackSnapshot, midi: &MidiFile, rate: u32) {
+    refresh_lyric_view(snap, midi, rate);
+}
+
+fn split_display_lines(lyrics: &str) -> Vec<String> {
+    if lyrics.is_empty() {
+        return vec![String::new(), String::new()];
+    }
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut chars = lyrics.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => lines.push(std::mem::take(&mut cur)),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                lines.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    lines.push(cur);
+    // Same empty-line→" " display fixup the syllable map applies.
+    for l in lines.iter_mut() {
+        if l.is_empty() {
+            *l = " ".to_string();
+        }
+    }
+    lines
 }
 
 /// Drains commands, optionally renders (tests), refreshes the snapshot.
 /// One call = one pump cycle (prod loops it every ~50 ms).
 pub fn pump(input: PumpInput) {
-    if let Some(midi) = input.midi {
-        let mut snap = input.snapshot.write().unwrap();
-        if snap.syllables.is_empty() {
-            snap.syllables = lyric_lines(midi.lyrics(), midi.lyrics_cursor(), midi, input.rate, 0)
-                .into_iter()
-                .flat_map(|l| l.syllables)
-                .collect();
-        }
-    }
+    let mut bpm_dirty = false;
+    let mut audio_error: Option<String> = None;
     if let Ok(mut player) = input.player.try_lock() {
         while let Ok(cmd) = input.rx.try_recv() {
-            player.apply(&cmd);
+            match cmd {
+                Command::LoadSong(ls) => {
+                    let rate = player.sample_rate();
+                    match input.factory.and_then(|f| f(rate).ok()) {
+                        Some(synth) => {
+                            player.swap_song(synth, ls.midi);
+                            let mut snap = input.snapshot.write().unwrap();
+                            snap.title = ls.title;
+                            snap.lyrics = ls.lyrics;
+                            snap.cursor_ticks = ls.cursor_ticks;
+                            snap.syllables_bpm = player.bpm_speed();
+                            bpm_dirty = true;
+                        }
+                        None => {
+                            audio_error =
+                                Some("cannot build synth for the new song".into());
+                        }
+                    }
+                }
+                other => player.apply(&other),
+            }
         }
         if input.render_frames > 0 {
             let mut l = vec![0.0f32; input.render_frames];
@@ -68,56 +143,90 @@ pub fn pump(input: PumpInput) {
         snap.total_seconds = player.total_seconds();
         snap.bpm_speed = player.bpm_speed();
         snap.transpose = player.transpose();
+        snap.rate = player.sample_rate();
+        if snap.syllables_bpm != player.bpm_speed() {
+            snap.syllables_bpm = player.bpm_speed();
+            bpm_dirty = true;
+        }
+        if let Some(e) = audio_error {
+            snap.audio_error = Some(e);
+        }
+    }
+    if bpm_dirty {
+        // Re-lock separately: recompute needs the (possibly swapped) MidiFile.
+        if let Ok(player) = input.player.try_lock() {
+            if !input.snapshot.read().unwrap().lyrics.is_empty() {
+                let rate = player.sample_rate();
+                let midi = player.midi_ref().clone();
+                drop(player);
+                let mut snap = input.snapshot.write().unwrap();
+                refresh_lyric_view(&mut snap, &midi, rate);
+            }
+        }
+        let _ = bpm_dirty;
     }
 }
 
-/// Prod wiring: builds the synth via `synth_factory(rate)` from M3's
-/// `pick_output()`, starts the cpal stream immediately (paused = silence),
-/// and spawns the pump thread. The stream lives on the thread until the
-/// process exits (Stream drop hangs on WSLg teardown — M3 ruling).
+/// Prod wiring: builds the synth via `factory(rate)` from M3's `pick_output()`,
+/// starts the cpal stream immediately (paused = silence), and spawns ONE
+/// persistent pump thread. Songs are swapped with `Command::LoadSong`; the
+/// thread exits only when the command sender is dropped (app shutdown).
 pub fn spawn(
-    midi: MidiFile,
-    title: String,
-    lyrics: String,
-    cursor_ticks: Vec<i64>,
-    synth_factory: SynthFactory,
+    first: LoadedSong,
+    factory: SynthFactory,
 ) -> Result<(std::sync::mpsc::Sender<Command>, Arc<RwLock<PlaybackSnapshot>>), String> {
     let (device, cfg, rate) = rusty_audio::player::pick_output()?;
-    let synth = synth_factory(rate)?;
-    // Syllables at the REAL output rate (karaoke map is pure; cheap once).
-    let syllables = lyric_lines(&lyrics, &cursor_ticks, &midi, rate, 0)
-        .into_iter()
-        .flat_map(|l| l.syllables)
-        .collect();
-    let player = Arc::new(Mutex::new(PlayerCore::new(synth, midi, rate, 0)));
-    let snapshot = Arc::new(RwLock::new(PlaybackSnapshot {
+    let synth = factory(rate)?;
+    let lyrics = first.lyrics.clone();
+    let cursor_ticks = first.cursor_ticks.clone();
+    let title = first.title.clone();
+    let mut snapshot = PlaybackSnapshot {
         playing: false,
         cursor_seconds: 0.0,
         total_seconds: 0.0,
         title,
         bpm_speed: 0,
         transpose: 0,
-        syllables,
-    }));
+        syllables: Vec::new(),
+        syllables_bpm: 0,
+        lyrics,
+        cursor_ticks,
+        positions: Vec::new(),
+        lines_text: Vec::new(),
+        audio_error: None,
+        rate,
+    };
+    refresh_lyric_view(&mut snapshot, &first.midi, rate);
+    let player = Arc::new(Mutex::new(PlayerCore::new(synth, first.midi, rate, 0)));
+    let snapshot = Arc::new(RwLock::new(snapshot));
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let snap_handle = snapshot.clone();
     let player_handle = player.clone();
     std::thread::spawn(move || {
-        // cpal::Stream is !Send — it must be created and kept on this thread.
-        // (Creating it after PlayerCore is fine: the callback finds the same
-        // Arc<Mutex<PlayerCore>>; paused → render_block outputs silence.)
+        // cpal::Stream is !Send — created and kept on this thread.
         match rusty_audio::player::run_cpal_with_config(player_handle.clone(), device, cfg) {
-            Ok(_stream) => {} // held by the loop below for the process lifetime
-            Err(e) => eprintln!("audio stream: {e} (playback will be silent)"),
+            Ok(_stream) => {}
+            Err(e) => {
+                if let Ok(mut snap) = snap_handle.write() {
+                    snap.audio_error = Some(format!("audio stream: {e}"));
+                }
+            }
         }
         loop {
+            // Exit ONLY when the sender is dropped (app shutdown); songs are
+            // swapped via LoadSong, never by dropping the channel (review I2).
+            if matches!(
+                rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ) {
+                break;
+            }
             pump(PumpInput {
                 player: &player_handle,
                 rx: &rx,
                 snapshot: &snap_handle,
-                midi: None, // syllables pre-computed in the snapshot
-                rate,
                 render_frames: 0,
+                factory: Some(&factory),
             });
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
