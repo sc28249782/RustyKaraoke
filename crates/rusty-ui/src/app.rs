@@ -239,9 +239,24 @@ impl eframe::App for RustyApp {
             }
             ui.allocate_rect(canvas_rect, egui::Sense::hover());
 
+            // Incremental search over 95k+ songs: only render the first
+            // MAX_VISIBLE_ROWS matches — never list the whole DB (owner
+            // feedback: list should be search-driven, not a full dump).
+            const MAX_VISIBLE_ROWS: usize = 150;
+            if !self.query.trim().is_empty() || self.filtered.len() > MAX_VISIBLE_ROWS {
+                ui.label(format!(
+                    "พบ {} เพลง{} — พิมพ์ค้นหาเพิ่มเพื่อกรอง",
+                    self.filtered.len(),
+                    if self.filtered.len() > MAX_VISIBLE_ROWS {
+                        format!(" (แสดง {MAX_VISIBLE_ROWS} แถวแรก)")
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
             let panel = egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut clicked: Option<usize> = None;
-                for &i in &self.filtered {
+                for &i in self.filtered.iter().take(MAX_VISIBLE_ROWS) {
                     let r = &self.rows[i];
                     let label = if r.artist.is_empty() {
                         r.name.clone()
