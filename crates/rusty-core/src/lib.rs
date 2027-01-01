@@ -4,6 +4,7 @@
 //! HandyKaraoke C++ classes, gated by golden files in `../../oracle/`.
 
 pub mod config;
+pub mod karaoke;
 pub mod import;
 pub mod ncn;
 pub mod parser;

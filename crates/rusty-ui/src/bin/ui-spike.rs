@@ -17,7 +17,7 @@ struct Spike {
 
 impl eframe::App for Spike {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("M4 Task 1 spike — Thai shaping via cosmic-text");
             ui.label(format!("egui label comparison (may lack shaping): {THAI_LINE}"));
             let rect = ui.available_rect_before_wrap();
@@ -103,14 +103,13 @@ fn paint_swash_line(
                 SwashContent::Mask => gw,
                 SwashContent::SubpixelMask => gw * 4,
                 SwashContent::Color => gw * 4,
-                _ => continue,
             };
             for y in 0..gh {
                 for x in 0..gw {
                     let a = match g.content {
                         SwashContent::Mask => g.data[y * stride + x],
+                        SwashContent::SubpixelMask => continue,
                         SwashContent::Color => g.data[(y * stride + x) * 4 + 3],
-                        _ => continue,
                     };
                     if a == 0 {
                         continue;
@@ -131,7 +130,9 @@ fn paint_swash_line(
     }
     egui::ColorImage::new(
         [w, h],
-        img.chunks_exact(4)
+        img.as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]))
             .collect(),
     )
