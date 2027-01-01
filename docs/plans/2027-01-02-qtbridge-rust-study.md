@@ -26,6 +26,15 @@
 |---|---|---|
 | qtbridge-rust | ❌ ไม่ได้โดยตรง — QML เท่านั้น | เขียน UI ใหม่ทั้งหมดใน QML (ตัดข้าม C++) โดย logic เสียง/DB คงเป็น Rust ที่มีอยู่ |
 | CXX-Qt (KDAB) | ✅ ได้จริง — ผสม Rust กับ C++ Qt ได้ รองรับ Qt Widgets | setup หนักกว่า: ต้อง build/link โค้ด C++ เดิม + แปลง backend เป็น CXX-Qt module |
+| **cxx ตรง ๆ** (แผนที่ผ่าน spike แล้ว) | ✅ ได้จริง — GUI จริง (Widgets) คงอยู่ C++, backend จาก rusty-core ผ่าน cxx bridge | แก้ CMake เดิม (ตัด Windows RC/BASS Linux) หรือคัด Widgets ที่ต้องการมา build ใหม่ |
+
+### ผล spike cxx-widgets (2027-01-02) — พิสูจน์ทางนี้ใช้ได้จริง
+
+`spikes/cxx-widgets-spike/`: แอป Qt Widgets (C++) link กับ static lib ของ
+`rusty-core` ผ่าน cxx — รันจริงได้ `songs=95665  midi_ms=4416
+first="ทำได้เพียง"` (DB จริง + MIDI จริง + ไทยถูกต้อง) — ดู
+`spikes/cxx-widgets-spike/README.md` สำหรับ build commands และข้อจำกัด
+(โค้ดเดิมต้องแก้ CMake ก่อนถึงจะ compile บน Linux ได้)
 | egui ปัจจุบัน + แก้ต่อ | — | แก้ hover-stutter เอง (repaint แยก thread ฯลฯ) — เคยประเมินแล้วว่าไม่คุ้มเพราะเป้าหมายคือหน้าตาเหมือนเดิม |
 
 **ข้อเสนอของงานนี้:** ทำตามที่ owner สั่ง — ลอง qtbridge-rust จริงบน branch

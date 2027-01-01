@@ -1,0 +1,14 @@
+[package]
+name = "rusty_bridge"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cxx = "1"
+rusty-core = { path = "/home/somchaip/workspace/rusty-karaoke/crates/rusty-core" }
+
+[build-dependencies]
+cxx-build = "1"
+
+[lib]
+crate-type = ["staticlib"]
