@@ -23,14 +23,19 @@ GUI ใหม่ที่ "หน้าตาเหมือนเดิม" ข
 - เกณฑ์: compile ผ่าน + window เปิด + slot จาก QML พิมพ์จาก Rust
 - สถานะ: กำลัง build (proc_ecc95b6d504d)
 
-### Task 2 — Spike เหนือ backend จริงของเรา
-- QML UI: search box + ListView (SongDb) + ปุ่มพลาย/พัก + lyric area
-  (Text element พร้อม Text.styledText / QQuickTextRenderer — Thai shaping
-  ใช้ engine ของ Qt)
-- Rust side: เชื่อม PlayerCore (rusty-audio) ผ่าน slot คุม เล่น/พัก/seek
-- เกณฑ์: เลือกเพลงเล่นได้ + lyric ปาดด้วย QML (มีข้อเสนอ 2 แบบ:
-  a) Text format sweep ด้วย highlight ทองทับ สอง Text layer
-  b) Canvas/QQuickPaintedItem — จะเขียน logic ตาม LyricsWidget เดิม)
+### Task 2 — Spike เหนือ backend จริงของเรา ✅ (2027-01-02)
+- `crates/rusty-ui-qml`: SongsModel (QListModel, search 150 แถวแรก) +
+  Player singleton (slots คุมเล่น/พัก/seek/bpm/ทรานสโพส, poll() อ่าน
+  snapshot ทุก 50 ms → qproperties รวม active lyric line + sweep)
+- `qml/Main.qml`: lyric area (base text + gold sweep clipped), transport,
+  progress bar, search box (Enter เล่นแถวแรก), ListView Kanit
+- **ยืนยันจริง**: พิมพ์ "mild" → Enter → เล่นได้ (RDPSink RUNNING, monitor
+  rms 4625), หน้าจอโชว์เนื้อร้องไทย + transport + list ไฮไลต์ถูกแถว
+- บทเรียน: reset_unnotified ต้องเป็น no-op, property notify emit เอง,
+  ชื่อ slot ห้ามชน qproperty (bpm_by/transpose_by)
+- ค้างสำหรับ owner ทดสอบ: hover บนเนื้อร้องสะดุดไหม (QML update แบบ item
+  เดียวควรเบากว่า egui), double-click รายการ, ปาดเนื้อร้องเพิ่มเติม (ถ้าต้อง
+  แม่นแบบ LyricsWidget เดิม ให้ port cursor-consumption logic ที่เหลือ)
 
 ### Task 3 — ตัดสินใจพร้อม owner
 - เทียบผล spike กับเป้าหมาย "หน้าตาเหมือนเดิม"
