@@ -116,8 +116,18 @@ impl PlayerCore {
             right.fill(0.0);
             return self.cursor;
         }
+        // Owner report: after the song ends the elapsed time kept counting
+        // past the total — cursor advanced with every silent callback block.
+        // Clamp at the total and drop to paused when the song is over.
+        let total = self.sequencer.total_samples();
+        if self.cursor >= total {
+            self.playing = false;
+            left.fill(0.0);
+            right.fill(0.0);
+            return self.cursor;
+        }
         let len = left.len() as u64;
-        let end = self.cursor + len;
+        let end = (self.cursor + len).min(total);
         let mut pos = self.cursor;
         while let Some(i) = self.sequencer.next_event_index() {
             let (at, _) = self.sequencer.event(i);

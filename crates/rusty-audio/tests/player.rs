@@ -106,3 +106,33 @@ fn finished_flips_after_total() {
     }
     assert!(p.finished(), "must finish after rendering past total");
 }
+
+#[test]
+fn cursor_freezes_at_total_when_song_ends() {
+    // Owner report: elapsed time kept counting past the song total after the
+    // end — the cursor advanced with every silent callback block.
+    let mut p = core();
+    p.apply(&Command::Play);
+    // total ≈ 4.417 s; render 6.5 s in 0.5 s blocks (more than enough)
+    for _ in 0..13 {
+        p.render_block(&mut vec![0.0f32; RATE as usize / 2], &mut vec![0.0f32; RATE as usize / 2]);
+    }
+    let total_samples = p.cursor_samples();
+    assert!(
+        p.finished(),
+        "song must report finished"
+    );
+    // More blocks after the end must NOT move the cursor.
+    p.render_block(&mut vec![0.0f32; RATE as usize], &mut vec![0.0f32; RATE as usize]);
+    p.render_block(&mut vec![0.0f32; RATE as usize], &mut vec![0.0f32; RATE as usize]);
+    assert_eq!(
+        p.cursor_samples(),
+        total_samples,
+        "cursor must freeze exactly at the song total"
+    );
+    assert!(!p.is_playing(), "ended song drops to the paused state");
+    assert!(
+        (p.cursor_seconds() - p.total_seconds()).abs() < 1.0 / (RATE as f64),
+        "elapsed time stops at the total"
+    );
+}
