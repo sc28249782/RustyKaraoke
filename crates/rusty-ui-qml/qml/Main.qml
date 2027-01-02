@@ -166,6 +166,11 @@ ApplicationWindow {
             delegate: ItemDelegate {
                 id: rowDelegate
                 width: songsList.width
+                // A delegate that declares required properties loses the
+                // implicit `index` context property — it must be required
+                // too, or onClicked throws "index is not defined" and the
+                // row neither highlights nor plays (owner report).
+                required property int index
                 required property string _0
                 required property int _1
                 contentItem: Text {
