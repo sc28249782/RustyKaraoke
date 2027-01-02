@@ -248,17 +248,29 @@ pub fn pick_output() -> Result<(cpal::Device, cpal::StreamConfig, u32), String> 
         .ok_or_else(|| "no stereo output config".to_string())?;
     let rate = rate.clamp(supported.min_sample_rate().0, supported.max_sample_rate().0);
     let mut config: cpal::StreamConfig = supported.with_sample_rate(cpal::SampleRate(rate)).config();
-    // Fixed 200 ms buffer absorbs WSLg callback jitter (~50 ms measured).
+    // Fixed buffer absorbs WSLg callback jitter (~50 ms measured). Default
+    // 200 ms: re-measured after the render-anchor fix — 12 s monitor capture
+    // shows ZERO silent gaps ≥30 ms AND a rock-steady PA buffer latency
+    // (199.5 ms every poll), while 1000 ms wobbled ±90 ms and made the
+    // audio feel unsteady (owner report "เสียงไม่แน่น"). It also cuts the
+    // clock lead from ~1.25 s to ~0.39 s.
     // RUSTYKARAOKE_BUFFER_MS overrides (ms per callback block) for tuning.
     let buffer_ms: u32 = std::env::var("RUSTYKARAOKE_BUFFER_MS")
         .ok()
         .and_then(|v| v.parse().ok())
-        // Owner-validated smooth on WSLg at 1000 ms (200 ms glitched only
-        // before the render-anchor fix; 1000 ms re-verified after).
-        .unwrap_or(1000);
+        .unwrap_or(200);
     let frames = rate / 1000 * buffer_ms.max(20);
     config.buffer_size = cpal::BufferSize::Fixed(frames);
     Ok((device, config, rate))
+}
+
+/// The ALSA ring duration (ms) of a config built by `pick_output` — part of
+/// the UI clock lead (see rusty-ui playback snapshot docs).
+pub fn ring_ms(config: &cpal::StreamConfig, rate: u32) -> f64 {
+    match config.buffer_size {
+        cpal::BufferSize::Fixed(f) => f as f64 / rate as f64 * 1000.0,
+        _ => 0.0,
+    }
 }
 
 /// Convenience wrapper: `pick_output()` then `run_cpal_with_config`. NOTE the

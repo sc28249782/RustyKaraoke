@@ -38,6 +38,12 @@ pub struct PlaybackSnapshot {
     pub audio_error: Option<String>,
     /// Output rate the player runs at (for sample↔second math in the UI).
     pub rate: u32,
+    /// Pipeline latency the UI clock must subtract: the cursor counts what
+    /// has been RENDERED, but what you HEAR trails it by the ALSA ring
+    /// buffer + the PulseAudio/RDP sink latency (owner report: lyric ran
+    /// ahead of the audio). Measured on this machine (pactl sink-input
+    /// introspection): ring = exactly the configured buffer, sink ≈ 190 ms.
+    pub lead_seconds: f64,
 }
 
 pub struct PumpInput<'a> {
@@ -155,7 +161,14 @@ pub fn pump(input: PumpInput) -> bool {
             );
         }
         snap.playing = player.is_playing();
-        snap.cursor_seconds = player.cursor_seconds();
+        // UI clock = render cursor minus the pipeline lead (what is queued in
+        // the ALSA ring + the PA/RDP sink). A song that has ended shows the
+        // exact total instead of total−lead.
+        snap.cursor_seconds = if player.finished() {
+            player.total_seconds()
+        } else {
+            (player.cursor_seconds() - snap.lead_seconds).max(0.0)
+        };
         snap.total_seconds = player.total_seconds();
         snap.bpm_speed = player.bpm_speed();
         snap.transpose = player.transpose();
@@ -201,7 +214,15 @@ pub fn spawn(
 ) -> Result<(std::sync::mpsc::Sender<Command>, Arc<RwLock<PlaybackSnapshot>>), String> {
     eprintln!("[trace] spawn enter");
     let (device, cfg, rate) = rusty_audio::player::pick_output()?;
-    eprintln!("[trace] picked rate={rate}");
+    // Clock lead = our ALSA ring (the Fixed buffer) + the PA/RDP sink latency
+    // (measured ≈190 ms via pactl; RUSTYKARAOKE_SINK_LATENCY_MS overrides).
+    let ring = rusty_audio::player::ring_ms(&cfg, rate);
+    let sink_ms: f64 = std::env::var("RUSTYKARAOKE_SINK_LATENCY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(190.0);
+    let lead_seconds = (ring + sink_ms) / 1000.0;
+    eprintln!("[trace] picked rate={rate} lead={lead_seconds:.3}s");
     eprintln!("[trace] building synth (SF2 load)");
     let synth = factory(rate)?;
     eprintln!("[trace] synth built");
@@ -223,6 +244,7 @@ pub fn spawn(
         lines_text: Vec::new(),
         audio_error: None,
         rate,
+        lead_seconds,
     };
     refresh_lyric_view(&mut snapshot, &first.midi, rate);
     eprintln!("[trace] player core built, syllables={}", snapshot.syllables.len());
